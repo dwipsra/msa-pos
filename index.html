@@ -46,10 +46,10 @@
   <div id="login-screen" class="flex-1 overflow-y-auto flex items-center justify-center p-4 bg-gradient-to-br from-[#F4F7FB] via-[#EFF6FF] to-[#DBEAFE]">
     <div class="w-full max-w-md glass-panel rounded-3xl p-6 sm:p-8 shadow-xl shadow-blue-900/5 border border-gray-200/80">
       <div class="flex flex-col items-center text-center mb-6">
-        <div class="w-16 h-16 rounded-2xl royal-gradient text-white flex items-center justify-center text-lg font-extrabold shadow-lg shadow-blue-900/20 mb-3 tracking-tight">
+        <div id="login-logo-box" class="w-16 h-16 rounded-2xl royal-gradient text-white flex items-center justify-center text-lg font-extrabold shadow-lg shadow-blue-900/20 mb-3 tracking-tight overflow-hidden">
           <span>MSA</span>
         </div>
-        <h1 class="text-2xl font-extrabold text-gray-900 tracking-tight uppercase">TOKO <span class="text-amber-400">MSA</span></h1>
+        <h1 id="login-store-title" class="text-2xl font-extrabold text-gray-900 tracking-tight uppercase">TOKO <span class="text-amber-400">MSA</span></h1>
         <p class="text-sm text-gray-500 mt-1">Sistem Kasir Pintar & Manajemen Stok</p>
       </div>
 
@@ -226,7 +226,7 @@
             <div class="bg-gradient-to-br from-[#0F52BA] via-[#1D63DC] to-[#3B82F6] rounded-3xl p-5 pb-20 text-white shadow-lg shadow-blue-900/15 relative">
               <div class="flex items-center justify-between gap-3">
                 <div class="flex items-center gap-3 min-w-0">
-                  <div class="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                  <div id="kasir-hero-logo-box" class="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0 overflow-hidden">
                     <i data-lucide="store" class="w-5 h-5 text-white"></i>
                   </div>
                   <div class="h-8 w-px bg-white/20 shrink-0"></div>
@@ -1684,7 +1684,17 @@
   });
 
   // INISIALISASI MODE PREVIEW & DATA
-  function initApp() {
+  async function initApp() {
+    try {
+      const cachedBrand = JSON.parse(localStorage.getItem('toko_msa_branding') || 'null');
+      if (cachedBrand && typeof cachedBrand === 'object') {
+        if (cachedBrand.nama_toko) state.settings.nama_toko = cachedBrand.nama_toko;
+        if (cachedBrand.logo_url !== undefined) state.settings.logo_url = cachedBrand.logo_url;
+      }
+    } catch (_) {}
+
+    updateStoreBrandingUI();
+
     if (IS_PREVIEW) {
       document.getElementById('preview-banner').classList.remove('hidden');
     } else {
@@ -1693,23 +1703,19 @@
       state.customers = [];
       state.employees = [];
       state.cashflows = [];
+      if (supabase) {
+        const { data } = await supabase.from('toko_settings').select('nama_toko, logo_url').eq('id', 1).maybeSingle();
+        if (data) {
+          if (data.nama_toko) state.settings.nama_toko = data.nama_toko;
+          if (data.logo_url !== undefined) state.settings.logo_url = data.logo_url || '';
+          updateStoreBrandingUI();
+        }
+      }
     }
     refreshIcons();
   }
 
   // LOGIN & LOGOUT
-  window.toggleLoginPasswordVisibility = function(inputId, iconId) {
-    const inp = document.getElementById(inputId);
-    const icon = document.getElementById(iconId);
-    if (!inp) return;
-    const isCurrentlyMasked = inp.style.webkitTextSecurity !== 'none';
-    inp.style.webkitTextSecurity = isCurrentlyMasked ? 'none' : 'disc';
-    if (icon) {
-      icon.setAttribute('data-lucide', isCurrentlyMasked ? 'eye-off' : 'eye');
-      refreshIcons();
-    }
-  };
-
   window.switchLoginRole = function(role) {
     const isOwner = role === 'owner';
     document.getElementById('tab-login-owner').className = isOwner
@@ -1722,12 +1728,15 @@
     document.getElementById('form-login-kasir').classList.toggle('hidden', isOwner);
   };
 
-  window.quickPreviewLogin = function(role) {
-    if (!IS_PREVIEW) return;
-    if (role === 'owner') {
-      enterSession({ id: 'owner-demo', nama: 'Owner Toko', email: 'owner@tokokamu.com', role: 'owner' });
-    } else {
-      enterSession({ id: 'emp-1', nama: 'Rina Kasir', username: 'kasir1', role: 'kasir' });
+  window.toggleLoginPasswordVisibility = function(inputId, iconId) {
+    const inp = document.getElementById(inputId);
+    const icon = document.getElementById(iconId);
+    if (!inp) return;
+    const isMasked = inp.style.webkitTextSecurity !== 'none';
+    inp.style.webkitTextSecurity = isMasked ? 'none' : 'disc';
+    if (icon) {
+      icon.setAttribute('data-lucide', isMasked ? 'eye-off' : 'eye');
+      refreshIcons();
     }
   };
 
@@ -1770,12 +1779,29 @@
     enterSession({ id: data.id, nama: data.nama, username: data.username, role: 'kasir' });
   };
 
+  function normalizeLoadedProduct(p) {
+    let parsedMeta = {};
+    if (p.grosir_tiers && typeof p.grosir_tiers === 'object' && !Array.isArray(p.grosir_tiers)) {
+      parsedMeta = p.grosir_tiers;
+    }
+    const varianList = Array.isArray(p.varian) ? p.varian : [];
+    const aromaFromVarian = [...new Set(varianList.map(v => {
+      const parts = String(v.nama_varian || '').split('•').map(s => s.trim());
+      return parts.length > 1 ? parts[0] : '';
+    }).filter(Boolean))];
+    return {
+      ...p,
+      aroma_list: Array.isArray(parsedMeta.aroma_list) ? parsedMeta.aroma_list : aromaFromVarian,
+      varian: varianList
+    };
+  }
+
   async function loadSupabaseData() {
     if (!supabase) return;
     const [setRes, catRes, prodRes, custRes, empRes, trxRes, cfRes] = await Promise.all([
       supabase.from('toko_settings').select('*').eq('id', 1).maybeSingle(),
       supabase.from('kategori').select('*'),
-      supabase.from('produk').select('*, varian:produk_varian(*)').order('created_at', { ascending: false }),
+      supabase.from('produk').select('*, varian:produk_varian(*)'),
       supabase.from('pelanggan').select('*'),
       supabase.from('karyawan').select('*'),
       supabase.from('transaksi').select('*, items:transaksi_detail(*)').order('created_at', { ascending: false }),
@@ -1783,21 +1809,7 @@
     ]);
     if (setRes.data) state.settings = { ...state.settings, ...setRes.data };
     if (catRes.data) state.categories = catRes.data;
-    if (prodRes.data) {
-      state.products = prodRes.data.map(p => {
-        let parsedAroma = Array.isArray(p.aroma_list) ? p.aroma_list : [];
-        if (parsedAroma.length === 0 && Array.isArray(p.grosir_tiers)) {
-          const metaObj = p.grosir_tiers.find(item => item && typeof item === 'object' && Array.isArray(item.aroma_list));
-          if (metaObj) parsedAroma = metaObj.aroma_list;
-        }
-        return {
-          ...p,
-          barcode: p.barcode || '',
-          aroma_list: parsedAroma,
-          varian: Array.isArray(p.varian) ? p.varian : []
-        };
-      });
-    }
+    if (prodRes.data) state.products = prodRes.data.map(normalizeLoadedProduct);
     if (custRes.data) state.customers = custRes.data;
     if (empRes.data) state.employees = empRes.data;
     if (trxRes.data) state.transactions = trxRes.data;
@@ -1838,6 +1850,30 @@
     const rawName = (state.settings.nama_toko || 'TOKO MSA').trim();
     const logoUrl = state.settings.logo_url || '';
     const initials = rawName.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'TK';
+    const shortTag = rawName.split(' ').pop()?.slice(0, 4).toUpperCase() || 'MSA';
+
+    try {
+      localStorage.setItem('toko_msa_branding', JSON.stringify({ nama_toko: rawName, logo_url: logoUrl }));
+    } catch (_) {}
+
+    const parts = rawName.split(' ');
+    let styledTitleHtml = rawName;
+    if (parts.length > 1) {
+      const copyParts = [...parts];
+      const lastWord = copyParts.pop();
+      styledTitleHtml = `${copyParts.join(' ')} <span class="text-amber-400">${lastWord}</span>`;
+    }
+
+    const loginLogoBox = document.getElementById('login-logo-box');
+    const loginTitleEl = document.getElementById('login-store-title');
+    if (loginLogoBox) {
+      loginLogoBox.innerHTML = logoUrl
+        ? `<img src="${logoUrl}" alt="Logo ${rawName}" class="w-full h-full object-cover" />`
+        : `<span>${shortTag}</span>`;
+    }
+    if (loginTitleEl) {
+      loginTitleEl.innerHTML = styledTitleHtml;
+    }
 
     document.getElementById('sidebar-store-name').textContent = rawName;
     document.getElementById('header-store-name').textContent = rawName;
@@ -1852,16 +1888,46 @@
       headerAvatar.textContent = initials;
     }
 
+    const kasirHeroLogoBox = document.getElementById('kasir-hero-logo-box');
+    if (kasirHeroLogoBox) {
+      kasirHeroLogoBox.innerHTML = logoUrl
+        ? `<img src="${logoUrl}" alt="Logo ${rawName}" class="w-full h-full object-cover" />`
+        : `<i data-lucide="store" class="w-5 h-5 text-white"></i>`;
+    }
+
     const heroNameEl = document.getElementById('kasir-hero-store-name');
     if (heroNameEl) {
-      const parts = rawName.split(' ');
       if (parts.length > 1) {
-        const lastWord = parts.pop();
-        heroNameEl.innerHTML = `${parts.join(' ')} <span class="text-amber-300">${lastWord}</span>`;
+        const copyParts = [...parts];
+        const lastWord = copyParts.pop();
+        heroNameEl.innerHTML = `${copyParts.join(' ')} <span class="text-amber-300">${lastWord}</span>`;
       } else {
         heroNameEl.textContent = rawName;
       }
     }
+
+    if (logoUrl) {
+      const appleTouch = document.querySelector('link[rel="apple-touch-icon"]');
+      if (appleTouch) appleTouch.setAttribute('href', logoUrl);
+      const manifestLink = document.querySelector('link[rel="manifest"]');
+      if (manifestLink) {
+        const dynManifest = {
+          name: `${rawName} - Aplikasi Kasir & POS`,
+          short_name: rawName,
+          start_url: './',
+          display: 'standalone',
+          background_color: '#F4F7FB',
+          theme_color: '#0F52BA',
+          icons: [
+            { src: logoUrl, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+            { src: logoUrl, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+          ]
+        };
+        manifestLink.setAttribute('href', 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(dynManifest)));
+      }
+    }
+
+    refreshIcons();
   }
 
   // NAVIGASI & POPUP MENU KASIR (2 MENU: KASIR CEPAT & SCAN)
@@ -2004,7 +2070,6 @@
     const jualTrxAll = state.transactions.filter(t => t.jenis === 'jual');
     const mask = (v) => state.hideNominal ? 'Rp ••••••' : formatRp(v);
 
-    // Saldo Toko = Kas Awal + Total Penjualan + Kas Masuk - Kas Keluar Operasional
     const totalPenjualanSemua = jualTrxAll.reduce((s, t) => s + Number(t.total_harga || 0), 0);
     const kasMasukLain = state.cashflows.filter(c => c.jenis === 'masuk').reduce((s, c) => s + Number(c.nominal || 0), 0);
     const kasKeluarOperasional = state.cashflows.filter(c => c.jenis === 'keluar').reduce((s, c) => s + Number(c.nominal || 0), 0);
@@ -2072,6 +2137,37 @@
     renderProducts();
   };
 
+  let pendingDeleteProductId = null;
+  window.openDeleteProductModal = function(prodId) {
+    const p = state.products.find(x => x.id === prodId);
+    if (!p) return;
+    pendingDeleteProductId = prodId;
+    document.getElementById('del-prod-name').textContent = p.nama_produk;
+    openModal('modal-delete-product');
+  };
+
+  window.confirmDeleteProduct = async function() {
+    if (!pendingDeleteProductId) return;
+    const prodId = pendingDeleteProductId;
+    pendingDeleteProductId = null;
+
+    if (IS_PREVIEW) {
+      state.products = state.products.filter(x => x.id !== prodId);
+    } else if (supabase) {
+      await supabase.from('produk_varian').delete().eq('produk_id', prodId);
+      const { error } = await supabase.from('produk').delete().eq('id', prodId);
+      if (error) return showToast('Gagal menghapus produk: ' + error.message);
+      await loadSupabaseData();
+    }
+
+    closeModal('modal-delete-product');
+    renderProducts();
+    if (!document.getElementById('modal-pos').classList.contains('hidden')) renderPosCatalog();
+    if (!document.getElementById('page-opname').classList.contains('hidden')) renderOpname();
+    renderDashboard();
+    showToast('Produk berhasil dihapus');
+  };
+
   window.renderProducts = function() {
     const isOwner = state.user?.role === 'owner';
     const q = (document.getElementById('produk-search-input')?.value || '').toLowerCase();
@@ -2102,23 +2198,19 @@
         ? p.aroma_list.slice(0, 3).join(', ') + (p.aroma_list.length > 3 ? ` +${p.aroma_list.length - 3}` : '')
         : '';
 
-      const cardClickAttr = isOutOfStock
-        ? `onclick="showToast('Stok produk ini sedang habis!')"`
-        : `onclick="openVariantSelectorModal('${p.id}', false)"`;
-
       return `
-        <div ${cardClickAttr} class="bg-white border ${isOutOfStock ? 'border-rose-200/80 opacity-75 cursor-not-allowed' : 'border-gray-200/80 hover:border-[#1D63DC] cursor-pointer'} rounded-3xl p-3 flex flex-col justify-between shadow-sm transition group">
+        <div onclick="${isOutOfStock ? "showToast('Stok produk ini habis!')" : `openVariantSelectorModal('${p.id}', false)`}" class="bg-white border border-gray-200/80 rounded-3xl p-3 flex flex-col justify-between shadow-sm ${isOutOfStock ? 'opacity-65 cursor-not-allowed' : 'hover:border-[#1D63DC] cursor-pointer'} transition group">
           <div>
             <div class="relative aspect-[4/3] rounded-2xl bg-slate-100 overflow-hidden mb-2.5 flex items-center justify-center">
               ${getProductImageHtml(p, 'text-sm sm:text-base')}
               <span class="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-gray-900/75 text-white text-[10px] font-bold backdrop-blur-sm">${catName}</span>
-              ${isOutOfStock ? `<span class="absolute inset-0 bg-gray-900/50 flex items-center justify-center"><span class="px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider shadow">Stok Habis</span></span>` : ''}
+              ${isOutOfStock ? `<span class="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold shadow-sm">Stok Habis</span>` : ''}
               ${isOwner ? `
-                <div class="absolute top-2 right-2 z-10 flex items-center gap-1.5">
-                  <button type="button" onclick="event.stopPropagation(); openProductModal('${p.id}');" title="Edit Produk" class="w-7 h-7 rounded-full bg-white/95 text-gray-700 hover:text-[#1D63DC] flex items-center justify-center shadow-sm transition">
+                <div class="absolute top-2 right-2 flex items-center gap-1">
+                  <button type="button" onclick="event.stopPropagation(); openProductModal('${p.id}');" title="Edit Produk" class="w-7 h-7 rounded-full bg-white/95 text-gray-700 hover:text-[#1D63DC] flex items-center justify-center shadow-sm">
                     <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                   </button>
-                  <button type="button" onclick="event.stopPropagation(); openDeleteProductModal('${p.id}');" title="Hapus Produk" class="w-7 h-7 rounded-full bg-white/95 text-rose-600 hover:bg-rose-600 hover:text-white flex items-center justify-center shadow-sm transition">
+                  <button type="button" onclick="event.stopPropagation(); openDeleteProductModal('${p.id}');" title="Hapus Produk" class="w-7 h-7 rounded-full bg-white/95 text-rose-600 hover:bg-rose-50 flex items-center justify-center shadow-sm">
                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                   </button>
                 </div>
@@ -2126,8 +2218,8 @@
             </div>
 
             <div class="flex items-center justify-between gap-1 text-[10px] mb-0.5">
-              <span class="text-gray-400 font-semibold truncate">${p.barcode || 'NO-SKU'}</span>
-              ${hasVarianBadge ? '<span class="font-extrabold text-[#1D63DC] shrink-0">+ Varian</span>' : ''}
+              <span class="text-gray-400 font-semibold">${p.barcode || 'NO-SKU'}</span>
+              ${hasVarianBadge ? '<span class="font-extrabold text-[#1D63DC]">+ Varian</span>' : ''}
             </div>
             <h4 class="font-extrabold text-xs sm:text-sm text-gray-900 leading-snug line-clamp-2">${p.nama_produk}</h4>
             ${aromaText ? `<p class="text-[11px] text-gray-500 mt-1 line-clamp-1">Varian: ${aromaText}</p>` : '<p class="text-[11px] text-gray-400 mt-1">Kemasan Standar</p>'}
@@ -2135,11 +2227,11 @@
 
           <div class="pt-2.5 mt-2.5 border-t border-gray-100 flex items-end justify-between gap-1.5">
             <div class="min-w-0">
-              <span class="block text-[11px] font-bold ${isOutOfStock ? 'text-rose-600' : 'text-emerald-600'}">${isOutOfStock ? 'Stok: 0 (Habis)' : 'Stok: ' + totalStok}</span>
-              <strong class="block text-xs sm:text-sm font-extrabold ${isOutOfStock ? 'text-gray-400' : 'text-[#1D63DC]'} truncate mt-0.5">${priceText}</strong>
+              <span class="block text-[11px] font-bold ${isOutOfStock ? 'text-rose-600' : 'text-emerald-600'}">${isOutOfStock ? 'Stok Habis (0)' : `Stok: ${totalStok}`}</span>
+              <strong class="block text-xs sm:text-sm font-extrabold text-[#1D63DC] truncate mt-0.5">${priceText}</strong>
             </div>
-            <button type="button" ${isOutOfStock ? 'disabled' : `onclick="event.stopPropagation(); openVariantSelectorModal('${p.id}', false);"`} class="w-8 h-8 rounded-full ${isOutOfStock ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-[#1D63DC] group-hover:bg-[#0F52BA] text-white'} flex items-center justify-center shrink-0 shadow-sm transition">
-              <i data-lucide="${isOutOfStock ? 'ban' : 'plus'}" class="w-4 h-4"></i>
+            <button type="button" ${isOutOfStock ? 'disabled' : ''} onclick="event.stopPropagation(); openVariantSelectorModal('${p.id}', false);" class="w-8 h-8 rounded-full ${isOutOfStock ? 'bg-gray-300 cursor-not-allowed' : 'bg-[#1D63DC] group-hover:bg-[#0F52BA]'} text-white flex items-center justify-center shrink-0 shadow-sm transition">
+              <i data-lucide="plus" class="w-4 h-4"></i>
             </button>
           </div>
         </div>
@@ -2148,42 +2240,41 @@
     refreshIcons();
   };
 
+  function getVariantsForAroma(p, aroma) {
+    if (!p.has_varian || !Array.isArray(p.varian) || p.varian.length === 0) return [];
+    const hasCompound = p.varian.some(v => String(v.nama_varian || '').includes('•'));
+    if (!hasCompound || !aroma) return p.varian;
+    const matched = p.varian.filter(v => {
+      const parts = String(v.nama_varian || '').split('•').map(s => s.trim());
+      return parts[0].toLowerCase() === aroma.toLowerCase();
+    });
+    return matched.length > 0 ? matched : p.varian;
+  }
+
+  function extractSizeLabel(namaVarian) {
+    const parts = String(namaVarian || '').split('•').map(s => s.trim());
+    return parts.length > 1 ? parts.slice(1).join(' • ') : (parts[0] || 'Standar');
+  }
+
   window.openVariantSelectorModal = function(prodId, quickPosMode = false) {
     const p = state.products.find(x => x.id === prodId);
     if (!p) return;
 
     const isKulakan = quickPosMode && state.posMode === 'kulakan';
     if (!isKulakan && getTotalStock(p) <= 0) {
-      return showToast('Stok produk ini habis, tidak dapat dipilih!');
+      return showToast('Stok produk ini habis!');
     }
 
-    const varianRows = (p.has_varian && Array.isArray(p.varian)) ? p.varian : [];
-    const parsedAromasFromRows = [...new Set(varianRows.map(v => extractVariantParts(v.nama_varian).aroma).filter(Boolean))];
-    const effectiveAromas = parsedAromasFromRows.length > 0
-      ? parsedAromasFromRows
-      : (Array.isArray(p.aroma_list) ? p.aroma_list : []);
-
-    let firstAroma = '';
-    if (effectiveAromas.length > 0) {
-      if (!isKulakan && parsedAromasFromRows.length > 0) {
-        const availAroma = effectiveAromas.find(ar =>
-          varianRows.some(v => extractVariantParts(v.nama_varian).aroma.toLowerCase() === ar.toLowerCase() && Number(v.stok || 0) > 0)
-        );
-        firstAroma = availAroma || effectiveAromas[0];
-      } else {
-        firstAroma = effectiveAromas[0];
-      }
-    }
-
-    let firstVarId = null;
-    if (varianRows.length > 0) {
-      const matchingRows = parsedAromasFromRows.length > 0
-        ? varianRows.filter(v => extractVariantParts(v.nama_varian).aroma.toLowerCase() === firstAroma.toLowerCase())
-        : varianRows;
-      const availableVar = !isKulakan ? matchingRows.find(v => Number(v.stok || 0) > 0) : matchingRows[0];
-      firstVarId = (availableVar || matchingRows[0] || varianRows[0]).id;
-    }
-    state.variantModal = { productId: p.id, aroma: firstAroma, varianId: firstVarId, qty: 1, quickPosMode };
+    const firstAroma = p.aroma_list && p.aroma_list.length ? p.aroma_list[0] : '';
+    const aromaVars = getVariantsForAroma(p, firstAroma);
+    const firstAvailVar = aromaVars.find(v => isKulakan || Number(v.stok || 0) > 0) || aromaVars[0] || null;
+    state.variantModal = {
+      productId: p.id,
+      aroma: firstAroma,
+      varianId: firstAvailVar ? firstAvailVar.id : null,
+      qty: 1,
+      quickPosMode
+    };
 
     document.getElementById('var-modal-thumb').innerHTML = getProductImageHtml(p, 'text-[9px]');
     document.getElementById('var-modal-cat').textContent = getCategoryName(p.kategori_id).toUpperCase();
@@ -2205,28 +2296,6 @@
     openModal('modal-select-variant');
   };
 
-  function extractVariantParts(rawName) {
-    const str = String(rawName || '').trim();
-    if (str.includes(' • ')) {
-      const idx = str.indexOf(' • ');
-      return {
-        aroma: str.slice(0, idx).trim(),
-        ukuran: str.slice(idx + 3).trim() || 'Standar'
-      };
-    }
-    return { aroma: '', ukuran: str || 'Standar' };
-  }
-
-  function formatVariantDisplayName(aroma, ukuran) {
-    const cleanAroma = String(aroma || '').trim();
-    const cleanUkuran = String(ukuran || '').trim();
-    if (cleanAroma && cleanUkuran && cleanUkuran.toLowerCase() !== 'standar') {
-      return `${cleanAroma} • ${cleanUkuran}`;
-    }
-    if (cleanAroma) return cleanAroma;
-    return cleanUkuran || 'Standar';
-  }
-
   function renderVariantSelectorModal() {
     const vm = state.variantModal;
     const p = state.products.find(x => x.id === vm.productId);
@@ -2235,118 +2304,78 @@
     const isPos = vm.quickPosMode;
     const isKulakan = isPos && state.posMode === 'kulakan';
     const tier = isPos ? state.posPriceTier : state.catalogPriceTier;
-
-    const allVarRows = (p.has_varian && Array.isArray(p.varian)) ? p.varian : [];
-    const parsedAromasFromRows = [...new Set(allVarRows.map(v => extractVariantParts(v.nama_varian).aroma).filter(Boolean))];
-    const hasPerVariantAroma = parsedAromasFromRows.length > 0;
-    const effectiveAromas = hasPerVariantAroma
-      ? parsedAromasFromRows
-      : (Array.isArray(p.aroma_list) ? p.aroma_list : []);
-
-    if (effectiveAromas.length > 0 && !effectiveAromas.some(a => a.toLowerCase() === (vm.aroma || '').toLowerCase())) {
-      vm.aroma = effectiveAromas[0];
-    }
-
-    const visibleVarRows = hasPerVariantAroma
-      ? allVarRows.filter(v => extractVariantParts(v.nama_varian).aroma.toLowerCase() === (vm.aroma || '').toLowerCase())
-      : allVarRows;
-
-    const selectedVar = visibleVarRows.length > 0
-      ? (visibleVarRows.find(v => v.id === vm.varianId) || visibleVarRows.find(v => Number(v.stok || 0) > 0) || visibleVarRows[0])
-      : null;
-    if (selectedVar) vm.varianId = selectedVar.id;
+    const activeVariants = getVariantsForAroma(p, vm.aroma);
+    const selectedVar = activeVariants.length ? (activeVariants.find(v => v.id === vm.varianId) || activeVariants[0]) : null;
+    if (selectedVar && vm.varianId !== selectedVar.id) vm.varianId = selectedVar.id;
 
     const unitPrice = isKulakan
       ? Number(selectedVar ? selectedVar.hpp : p.hpp)
       : (selectedVar ? getTierPrice(selectedVar, tier) : getTierPrice(p, tier));
     const activeStock = selectedVar ? Number(selectedVar.stok || 0) : Number(p.stok || 0);
-    const isOut = !isKulakan && activeStock <= 0;
+    const isSelectedOut = !isKulakan && activeStock <= 0;
 
-    if (!isKulakan && activeStock > 0 && vm.qty > activeStock) {
-      vm.qty = activeStock;
-    }
-
-    const stockEl = document.getElementById('var-modal-stock');
-    stockEl.textContent = isOut ? 'Stok tersedia: 0 (Habis)' : `Stok tersedia: ${activeStock}`;
-    stockEl.className = isOut ? 'text-xs font-bold text-rose-600' : 'text-xs text-gray-500';
+    document.getElementById('var-modal-stock').textContent = isSelectedOut ? 'Stok habis (0)' : `Stok tersedia: ${activeStock}`;
 
     const aromaSection = document.getElementById('var-modal-aroma-section');
-    if (effectiveAromas.length > 0) {
+    if (p.aroma_list && p.aroma_list.length > 0) {
       aromaSection.classList.remove('hidden');
-      document.getElementById('var-modal-aroma-pills').innerHTML = effectiveAromas.map(aroma => {
-        const isSelected = (vm.aroma || '').toLowerCase() === aroma.toLowerCase();
-        const aromaStock = hasPerVariantAroma
-          ? allVarRows
-              .filter(v => extractVariantParts(v.nama_varian).aroma.toLowerCase() === aroma.toLowerCase())
-              .reduce((sum, v) => sum + Number(v.stok || 0), 0)
-          : getTotalStock(p);
-        const aromaOut = !isKulakan && aromaStock <= 0;
-        return `<button type="button" onclick="selectVariantModalAroma('${aroma.replace(/'/g, "\\'")}')" class="px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${aromaOut ? 'border-rose-200 bg-rose-50/60 text-rose-400' : (isSelected ? 'bg-[#1D63DC] border-[#1D63DC] text-white shadow-sm' : 'bg-white border-gray-200 text-gray-700 hover:border-[#1D63DC]')}">${aroma}${aromaOut ? ' (Habis)' : ''}</button>`;
+      document.getElementById('var-modal-aroma-pills').innerHTML = p.aroma_list.map(aroma => {
+        const isSelected = vm.aroma === aroma;
+        return `<button type="button" onclick="selectVariantModalAroma('${aroma.replace(/'/g, "\\'")}')" class="px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${isSelected ? 'bg-[#1D63DC] border-[#1D63DC] text-white shadow-sm' : 'bg-white border-gray-200 text-gray-700 hover:border-[#1D63DC]'}">${aroma}</button>`;
       }).join('');
     } else {
       aromaSection.classList.add('hidden');
     }
 
     const sizeGrid = document.getElementById('var-modal-size-grid');
-    if (visibleVarRows.length > 0) {
-      sizeGrid.innerHTML = visibleVarRows.map(v => {
-        const vStock = Number(v.stok || 0);
-        const vOut = !isKulakan && vStock <= 0;
+    if (activeVariants.length > 0) {
+      sizeGrid.innerHTML = activeVariants.map(v => {
         const isSelected = selectedVar && selectedVar.id === v.id;
         const vPrice = isKulakan ? Number(v.hpp || 0) : getTierPrice(v, tier);
-        const parsedPart = extractVariantParts(v.nama_varian);
-        const sizeDisplayLabel = parsedPart.ukuran || v.nama_varian;
+        const vOut = !isKulakan && Number(v.stok || 0) <= 0;
         const onClickAction = vOut
-          ? ''
+          ? `showToast('Stok kemasan ini habis!')`
           : (isPos ? `instantSelectVariantToPos('${v.id}')` : `selectVariantModalSize('${v.id}')`);
         return `
-          <button type="button" ${vOut ? 'disabled' : `onclick="${onClickAction}"`} class="p-3 rounded-2xl border-2 text-left transition ${vOut ? 'border-gray-200 bg-gray-100/80 opacity-60 cursor-not-allowed' : (isSelected ? 'border-[#1D63DC] bg-blue-50/70 active:scale-[0.98]' : 'border-gray-200 bg-white hover:border-blue-300 active:scale-[0.98]')}">
-            <div class="flex items-center justify-between gap-1">
-              <span class="block text-xs font-extrabold ${vOut ? 'text-gray-500' : 'text-gray-900'}">${sizeDisplayLabel}</span>
-              ${vOut ? '<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">Habis</span>' : ''}
-            </div>
-            <strong class="block text-xs sm:text-sm font-extrabold ${vOut ? 'text-gray-400' : (isKulakan ? 'text-amber-700' : 'text-[#1D63DC]')} mt-0.5">${formatRp(vPrice)}</strong>
-            <span class="block text-[10px] ${vOut ? 'text-rose-500 font-bold' : 'text-gray-400'} mt-0.5">Stok: ${vStock}</span>
+          <button type="button" ${vOut ? 'disabled' : ''} onclick="${onClickAction}" class="p-3 rounded-2xl border-2 text-left transition ${vOut ? 'border-gray-200 bg-gray-100 opacity-55 cursor-not-allowed' : (isSelected ? 'border-[#1D63DC] bg-blue-50/70 active:scale-[0.98]' : 'border-gray-200 bg-white hover:border-blue-300 active:scale-[0.98]')}">
+            <span class="block text-xs font-extrabold text-gray-900">${extractSizeLabel(v.nama_varian)}</span>
+            <strong class="block text-xs sm:text-sm font-extrabold ${isKulakan ? 'text-amber-700' : 'text-[#1D63DC]'} mt-0.5">${formatRp(vPrice)}</strong>
+            <span class="block text-[10px] ${vOut ? 'text-rose-600 font-bold' : 'text-gray-400'} mt-0.5">${vOut ? 'Stok Habis' : `Stok: ${v.stok}`}</span>
           </button>
         `;
       }).join('');
     } else {
-      const pStock = Number(p.stok || 0);
-      const pOut = !isKulakan && pStock <= 0;
-      const onClickAction = (!pOut && isPos) ? `instantSelectVariantToPos('')` : '';
+      const stdOut = !isKulakan && Number(p.stok || 0) <= 0;
+      const onClickAction = stdOut ? `showToast('Stok produk ini habis!')` : (isPos ? `instantSelectVariantToPos('')` : '');
       sizeGrid.innerHTML = `
-        <button type="button" ${pOut ? 'disabled' : (onClickAction ? `onclick="${onClickAction}"` : '')} class="col-span-2 p-3 rounded-2xl border-2 text-left ${pOut ? 'border-gray-200 bg-gray-100 opacity-60 cursor-not-allowed' : 'border-[#1D63DC] bg-blue-50/70'}">
-          <div class="flex items-center justify-between">
-            <span class="block text-xs font-extrabold text-gray-900">Kemasan Standar (${p.satuan})</span>
-            ${pOut ? '<span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-rose-100 text-rose-700">Stok Habis</span>' : ''}
-          </div>
-          <strong class="block text-sm font-extrabold ${pOut ? 'text-gray-400' : (isKulakan ? 'text-amber-700' : 'text-[#1D63DC]')} mt-0.5">${formatRp(unitPrice)}</strong>
-          <span class="block text-[10px] ${pOut ? 'text-rose-500 font-bold' : 'text-gray-500'} mt-0.5">Stok: ${pStock}</span>
+        <button type="button" ${stdOut ? 'disabled' : ''} ${onClickAction ? `onclick="${onClickAction}"` : ''} class="col-span-2 p-3 rounded-2xl border-2 ${stdOut ? 'border-gray-200 bg-gray-100 opacity-60 cursor-not-allowed' : 'border-[#1D63DC] bg-blue-50/70'} text-left">
+          <span class="block text-xs font-extrabold text-gray-900">Kemasan Standar (${p.satuan})</span>
+          <strong class="block text-sm font-extrabold ${isKulakan ? 'text-amber-700' : 'text-[#1D63DC]'} mt-0.5">${formatRp(unitPrice)}</strong>
+          <span class="block text-[10px] ${stdOut ? 'text-rose-600 font-bold' : 'text-gray-500'} mt-0.5">${stdOut ? 'Stok Habis' : `Stok: ${p.stok}`}</span>
         </button>
       `;
     }
 
+    if (vm.qty > activeStock && activeStock > 0) vm.qty = activeStock;
     document.getElementById('var-modal-qty-val').textContent = vm.qty;
     document.getElementById('var-modal-calc-text').textContent = `${formatRp(unitPrice)} × ${vm.qty} = ${formatRp(unitPrice * vm.qty)}`;
 
     const confirmBtn = document.getElementById('btn-confirm-variant-cart');
-    const confirmText = document.getElementById('btn-confirm-variant-cart-text');
-    if (confirmBtn && confirmText) {
-      confirmBtn.disabled = isOut;
-      confirmText.textContent = isOut ? 'Stok Kemasan Habis' : '+ Masukkan ke Keranjang';
+    const confirmBtnText = document.getElementById('btn-confirm-variant-cart-text');
+    if (confirmBtn && confirmBtnText) {
+      confirmBtn.disabled = isSelectedOut;
+      confirmBtnText.textContent = isSelectedOut ? 'Stok Habis' : '+ Masukkan ke Keranjang';
     }
   }
 
   window.selectVariantModalAroma = function(aroma) {
-    state.variantModal.aroma = aroma;
     const p = state.products.find(x => x.id === state.variantModal.productId);
-    if (p && p.has_varian && Array.isArray(p.varian)) {
-      const matching = p.varian.filter(v => extractVariantParts(v.nama_varian).aroma.toLowerCase() === aroma.toLowerCase());
-      if (matching.length > 0) {
-        const isKulakan = state.variantModal.quickPosMode && state.posMode === 'kulakan';
-        const avail = !isKulakan ? matching.find(v => Number(v.stok || 0) > 0) : matching[0];
-        state.variantModal.varianId = (avail || matching[0]).id;
-      }
+    state.variantModal.aroma = aroma;
+    if (p) {
+      const isKulakan = state.variantModal.quickPosMode && state.posMode === 'kulakan';
+      const vars = getVariantsForAroma(p, aroma);
+      const firstAvail = vars.find(v => isKulakan || Number(v.stok || 0) > 0) || vars[0] || null;
+      state.variantModal.varianId = firstAvail ? firstAvail.id : null;
     }
     renderVariantSelectorModal();
   };
@@ -2363,8 +2392,9 @@
 
     const isKulakan = state.posMode === 'kulakan';
     const tier = state.posPriceTier;
-    const selectedVar = p.has_varian && p.varian?.length
-      ? (p.varian.find(v => v.id === varianId) || p.varian[0])
+    const activeVariants = getVariantsForAroma(p, vm.aroma);
+    const selectedVar = activeVariants.length
+      ? (activeVariants.find(v => v.id === varianId) || activeVariants[0])
       : null;
 
     const unitPrice = isKulakan
@@ -2378,17 +2408,8 @@
     }
 
     const detailParts = [];
-    if (selectedVar) {
-      const parsedPart = extractVariantParts(selectedVar.nama_varian);
-      if (parsedPart.aroma) {
-        detailParts.push(parsedPart.aroma);
-      } else if (vm.aroma) {
-        detailParts.push(vm.aroma);
-      }
-      if (parsedPart.ukuran) detailParts.push(parsedPart.ukuran);
-    } else if (vm.aroma) {
-      detailParts.push(vm.aroma);
-    }
+    if (vm.aroma) detailParts.push(vm.aroma);
+    if (selectedVar) detailParts.push(extractSizeLabel(selectedVar.nama_varian));
     const displayName = detailParts.length ? `${p.nama_produk} (${detailParts.join(' • ')})` : p.nama_produk;
 
     addItemToCart({
@@ -2408,16 +2429,16 @@
   window.changeVariantModalQty = function(delta) {
     const vm = state.variantModal;
     const p = state.products.find(x => x.id === vm.productId);
-    if (!p) return;
-    const selectedVar = p.has_varian && p.varian?.length ? (p.varian.find(v => v.id === vm.varianId) || p.varian[0]) : null;
-    const activeStock = selectedVar ? Number(selectedVar.stok || 0) : Number(p.stok || 0);
+    const activeVariants = p ? getVariantsForAroma(p, vm.aroma) : [];
+    const selectedVar = activeVariants.length ? (activeVariants.find(v => v.id === vm.varianId) || activeVariants[0]) : null;
+    const activeStock = selectedVar ? Number(selectedVar.stok || 0) : Number(p?.stok || 0);
 
     const next = vm.qty + delta;
     if (next < 1) return;
-    if (next > activeStock) {
-      return showToast(`Maksimal stok tersedia (${activeStock})`);
+    if (activeStock > 0 && next > activeStock) {
+      return showToast(`Stok maksimal tersedia ${activeStock}`);
     }
-    state.variantModal.qty = next;
+    vm.qty = next;
     renderVariantSelectorModal();
   };
 
@@ -2427,27 +2448,19 @@
     if (!p) return;
 
     const tier = state.catalogPriceTier;
-    const selectedVar = p.has_varian && p.varian?.length ? (p.varian.find(v => v.id === vm.varianId) || p.varian[0]) : null;
+    const activeVariants = getVariantsForAroma(p, vm.aroma);
+    const selectedVar = activeVariants.length ? (activeVariants.find(v => v.id === vm.varianId) || activeVariants[0]) : null;
     const unitPrice = selectedVar ? getTierPrice(selectedVar, tier) : getTierPrice(p, tier);
     const unitHpp = selectedVar ? Number(selectedVar.hpp || 0) : Number(p.hpp || 0);
     const activeStock = selectedVar ? Number(selectedVar.stok || 0) : Number(p.stok || 0);
 
-    if (activeStock < vm.qty) {
-      return showToast(`Stok tidak mencukupi (Tersisa ${activeStock})`);
+    if (activeStock <= 0 || activeStock < vm.qty) {
+      return showToast(activeStock <= 0 ? 'Stok habis!' : `Stok tidak mencukupi (Tersisa ${activeStock})`);
     }
 
     const detailParts = [];
-    if (selectedVar) {
-      const parsedPart = extractVariantParts(selectedVar.nama_varian);
-      if (parsedPart.aroma) {
-        detailParts.push(parsedPart.aroma);
-      } else if (vm.aroma) {
-        detailParts.push(vm.aroma);
-      }
-      if (parsedPart.ukuran) detailParts.push(parsedPart.ukuran);
-    } else if (vm.aroma) {
-      detailParts.push(vm.aroma);
-    }
+    if (vm.aroma) detailParts.push(vm.aroma);
+    if (selectedVar) detailParts.push(extractSizeLabel(selectedVar.nama_varian));
     const displayName = detailParts.length ? `${p.nama_produk} (${detailParts.join(' • ')})` : p.nama_produk;
 
     addItemToCart({
@@ -2467,7 +2480,7 @@
     setPosPriceTier(tier);
   };
 
-  // MODAL TAMBAH / EDIT PRODUK (OWNER)
+  // MODAL TAMBAH / EDIT PRODUK (OWNER) - KELOMPOK VARIAN & DUPLIKASI KEMASAN
   function renderProductCategoryDropdown(selectedCatId) {
     const catSelect = document.getElementById('prod-kategori');
     if (!catSelect) return;
@@ -2522,158 +2535,162 @@
     showToast(`Kategori "${newCat.nama_kategori}" ditambahkan`);
   };
 
-  function createProductVariantSizeLineHtml(size = {}) {
-    const varId = size.id || '';
-    const ukuran = size.ukuran !== undefined ? size.ukuran : '';
-    const stok = size.stok !== undefined ? size.stok : 20;
-    const hpp = size.hpp !== undefined ? size.hpp : '';
-    const umum = size.harga_jual !== undefined ? size.harga_jual : '';
-    const reseller = size.harga_reseller !== undefined ? size.harga_reseller : '';
+  let productVariantGroups = [];
 
-    return `
-      <div class="pv-size-line bg-white border border-gray-200/90 rounded-xl p-2.5 space-y-2" data-var-id="${varId}">
-        <div class="flex items-center gap-2">
-          <div class="flex-1">
-            <label class="block text-[10px] font-bold text-gray-600 mb-0.5">Ukuran / Tipe Kemasan</label>
-            <input type="text" class="pv-ukuran w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:border-[#1D63DC]" placeholder="250 ml / 500 ml / 1 L" value="${ukuran}" required />
-          </div>
-          <div class="w-24">
-            <label class="block text-[10px] font-bold text-gray-600 mb-0.5">Stok</label>
-            <input type="number" min="0" class="pv-stok w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-extrabold text-gray-900 focus:bg-white focus:outline-none focus:border-[#1D63DC]" placeholder="0" value="${stok}" required />
-          </div>
-          <button type="button" onclick="removeProductVariantSizeLine(this)" title="Hapus Ukuran Ini" class="mt-4 w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 transition">
-            <i data-lucide="x" class="w-3.5 h-3.5"></i>
-          </button>
-        </div>
-        <div class="grid grid-cols-3 gap-1.5">
-          <div>
-            <label class="block text-[10px] font-bold text-gray-500 mb-0.5">Modal</label>
-            <input type="number" min="0" class="pv-hpp w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-semibold text-gray-800 focus:bg-white focus:outline-none focus:border-[#1D63DC]" placeholder="0" value="${hpp}" required />
-          </div>
-          <div>
-            <label class="block text-[10px] font-bold text-[#0F52BA] mb-0.5">Harga Umum</label>
-            <input type="number" min="0" class="pv-umum w-full px-2 py-1.5 rounded-lg bg-blue-50/40 border border-blue-200 text-xs font-extrabold text-[#0F52BA] focus:bg-white focus:outline-none focus:border-[#1D63DC]" placeholder="0" value="${umum}" required />
-          </div>
-          <div>
-            <label class="block text-[10px] font-bold text-emerald-700 mb-0.5">Reseller</label>
-            <input type="number" min="0" class="pv-reseller w-full px-2 py-1.5 rounded-lg bg-emerald-50/40 border border-emerald-200 text-xs font-extrabold text-emerald-700 focus:bg-white focus:outline-none focus:border-[#1D63DC]" placeholder="0" value="${reseller}" required />
-          </div>
-        </div>
-      </div>
-    `;
+  function createEmptySizeRow(seed = {}) {
+    return {
+      id: seed.id || ('var-' + Date.now() + '-' + Math.floor(Math.random() * 100000)),
+      ukuran: seed.ukuran || '',
+      stok: seed.stok !== undefined ? seed.stok : 25,
+      hpp: seed.hpp !== undefined ? seed.hpp : 0,
+      harga_jual: seed.harga_jual !== undefined ? seed.harga_jual : 0,
+      harga_reseller: seed.harga_reseller !== undefined ? seed.harga_reseller : 0
+    };
   }
 
-  function createProductVariantGroupHtml(group = {}, index = 0) {
-    const aroma = group.aroma !== undefined ? group.aroma : '';
-    const sizes = Array.isArray(group.sizes) && group.sizes.length > 0
-      ? group.sizes
-      : [{ id: '', ukuran: '250 ml', stok: 20, hpp: '', harga_jual: '', harga_reseller: '' }];
+  function createEmptyVariantGroup(seed = {}) {
+    const sizes = Array.isArray(seed.sizes) && seed.sizes.length > 0
+      ? seed.sizes.map(s => createEmptySizeRow(s))
+      : [createEmptySizeRow({ ukuran: '250 ml', stok: 25, hpp: 8000, harga_jual: 14000, harga_reseller: 11500 })];
+    return {
+      groupId: 'grp-' + Date.now() + '-' + Math.floor(Math.random() * 100000),
+      varian_nama: seed.varian_nama || '',
+      sizes
+    };
+  }
 
-    return `
-      <div class="prod-var-group bg-slate-50 border border-gray-200 rounded-2xl p-3 space-y-2.5">
+  function renderProductVariantGroups() {
+    const container = document.getElementById('prod-variant-groups-container');
+    if (!container) return;
+
+    container.innerHTML = productVariantGroups.map((grp, gIdx) => `
+      <div class="bg-slate-50 border border-gray-200/90 rounded-2xl p-3 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
-          <span class="pv-group-title text-[11px] font-extrabold text-[#0F52BA] uppercase tracking-wide">Varian #${index + 1}</span>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="duplicateProductVariantGroup(this)" title="Salin semua ukuran & harga ke varian baru" class="px-2.5 py-1 rounded-lg bg-blue-100/80 hover:bg-blue-200/80 text-[#0F52BA] text-[10px] font-extrabold inline-flex items-center gap-1 transition">
-              <i data-lucide="copy" class="w-3 h-3"></i><span>Duplikat ke Varian Baru</span>
+          <div class="flex-1 min-w-0">
+            <label class="block text-[10px] font-bold text-gray-500 mb-0.5">Varian #${gIdx + 1} (Rasa / Aroma / Warna)</label>
+            <input type="text" value="${grp.varian_nama}" oninput="updateProductVariantGroupName(${gIdx}, this.value)" placeholder="Contoh: Vanilla (kosongkan jika tanpa varian)" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-extrabold text-gray-900 focus:outline-none focus:border-[#1D63DC]" />
+          </div>
+          <div class="flex items-center gap-1.5 pt-3.5 shrink-0">
+            <button type="button" onclick="duplicateProductVariantGroup(${gIdx})" title="Salin seluruh ukuran & harga varian ini ke varian baru" class="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#0F52BA] text-[10px] font-extrabold inline-flex items-center gap-1 transition">
+              <i data-lucide="copy" class="w-3 h-3"></i><span>Duplikat</span>
             </button>
-            <button type="button" onclick="removeProductVariantGroup(this)" title="Hapus Varian" class="w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            </button>
+            ${productVariantGroups.length > 1 ? `
+              <button type="button" onclick="removeProductVariantGroup(${gIdx})" title="Hapus Varian" class="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            ` : ''}
           </div>
         </div>
 
-        <div>
-          <label class="block text-[10px] font-bold text-gray-700 mb-1">Nama Varian / Rasa / Aroma (kosongkan jika tanpa varian)</label>
-          <input type="text" class="pv-group-aroma w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-extrabold text-gray-900 focus:outline-none focus:border-[#1D63DC]" placeholder="Contoh: Vanilla" value="${aroma}" />
+        <div class="space-y-2">
+          ${grp.sizes.map((sz, sIdx) => `
+            <div class="bg-white border border-gray-200/80 rounded-xl p-2.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-extrabold text-[#0F52BA]">Kemasan #${sIdx + 1}</span>
+                ${grp.sizes.length > 1 ? `
+                  <button type="button" onclick="removeSizeRowFromGroup(${gIdx}, ${sIdx})" class="text-[10px] font-bold text-rose-600 hover:underline">Hapus Kemasan</button>
+                ` : ''}
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Ukuran / Tipe</label>
+                  <input type="text" value="${sz.ukuran}" oninput="updateGroupSizeField(${gIdx}, ${sIdx}, 'ukuran', this.value)" placeholder="250 ml / Standar" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Stok Tersedia</label>
+                  <input type="number" min="0" value="${sz.stok}" oninput="updateGroupSizeField(${gIdx}, ${sIdx}, 'stok', this.value)" required class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-extrabold text-emerald-700 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Modal (Rp)</label>
+                  <input type="number" min="0" value="${sz.hpp}" oninput="updateGroupSizeField(${gIdx}, ${sIdx}, 'hpp', this.value)" required class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Harga Umum</label>
+                  <input type="number" min="0" value="${sz.harga_jual}" oninput="updateGroupSizeField(${gIdx}, ${sIdx}, 'harga_jual', this.value)" required class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-[#0F52BA] focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Harga Reseller</label>
+                  <input type="number" min="0" value="${sz.harga_reseller}" oninput="updateGroupSizeField(${gIdx}, ${sIdx}, 'harga_reseller', this.value)" required class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-amber-700 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+              </div>
+            </div>
+          `).join('')}
         </div>
 
-        <div class="pv-sizes-list space-y-2">
-          ${sizes.map(s => createProductVariantSizeLineHtml(s)).join('')}
-        </div>
-
-        <button type="button" onclick="addProductVariantSizeLine(this)" class="w-full py-2 rounded-xl border border-dashed border-[#1D63DC]/50 bg-white hover:bg-blue-50/70 text-[#0F52BA] text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition">
-          <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i><span>+ Tambah Ukuran / Kemasan di Varian Ini</span>
+        <button type="button" onclick="addSizeRowToGroup(${gIdx})" class="w-full py-2 rounded-xl border border-dashed border-[#1D63DC]/50 bg-white hover:bg-blue-50/70 text-[#0F52BA] text-[11px] font-extrabold flex items-center justify-center gap-1 transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i><span>Tambah Ukuran Kemasan di Varian Ini</span>
         </button>
       </div>
-    `;
-  }
-
-  function renumberProductVariantGroups() {
-    document.querySelectorAll('#prod-variant-groups-container .prod-var-group').forEach((el, idx) => {
-      const titleEl = el.querySelector('.pv-group-title');
-      if (titleEl) titleEl.textContent = `Varian #${idx + 1}`;
-    });
-  }
-
-  window.addProductVariantGroup = function(groupData = { aroma: '', sizes: [{ ukuran: '', stok: 20, hpp: '', harga_jual: '', harga_reseller: '' }] }) {
-    const container = document.getElementById('prod-variant-groups-container');
-    if (!container) return;
-    const count = container.querySelectorAll('.prod-var-group').length;
-    container.insertAdjacentHTML('beforeend', createProductVariantGroupHtml(groupData, count));
+    `).join('');
     refreshIcons();
-  };
+  }
 
-  window.duplicateProductVariantGroup = function(btn) {
-    const groupEl = btn.closest('.prod-var-group');
-    const container = document.getElementById('prod-variant-groups-container');
-    if (!groupEl || !container) return;
-
-    const copiedSizes = Array.from(groupEl.querySelectorAll('.pv-size-line')).map(line => ({
-      id: '',
-      ukuran: line.querySelector('.pv-ukuran')?.value || '',
-      stok: line.querySelector('.pv-stok')?.value || 0,
-      hpp: line.querySelector('.pv-hpp')?.value || '',
-      harga_jual: line.querySelector('.pv-umum')?.value || '',
-      harga_reseller: line.querySelector('.pv-reseller')?.value || ''
+  window.addProductVariantGroup = function() {
+    productVariantGroups.push(createEmptyVariantGroup({
+      varian_nama: '',
+      sizes: [{ ukuran: '250 ml', stok: 25, hpp: 8000, harga_jual: 14000, harga_reseller: 11500 }]
     }));
-
-    const count = container.querySelectorAll('.prod-var-group').length;
-    container.insertAdjacentHTML('beforeend', createProductVariantGroupHtml({ aroma: '', sizes: copiedSizes }, count));
-    refreshIcons();
-
-    const newGroup = container.lastElementChild;
-    const aromaInput = newGroup?.querySelector('.pv-group-aroma');
-    if (aromaInput) {
-      aromaInput.focus();
-      aromaInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    showToast('Ukuran & harga berhasil diduplikat! Silakan isi nama varian baru.');
+    renderProductVariantGroups();
   };
 
-  window.removeProductVariantGroup = function(btn) {
-    const container = document.getElementById('prod-variant-groups-container');
-    if (!container) return;
-    if (container.querySelectorAll('.prod-var-group').length <= 1) {
-      return showToast('Minimal harus ada 1 kelompok varian/kemasan');
-    }
-    btn.closest('.prod-var-group')?.remove();
-    renumberProductVariantGroups();
+  window.duplicateProductVariantGroup = function(gIdx) {
+    const src = productVariantGroups[gIdx];
+    if (!src) return;
+    productVariantGroups.splice(gIdx + 1, 0, createEmptyVariantGroup({
+      varian_nama: '',
+      sizes: src.sizes.map(s => ({
+        ukuran: s.ukuran,
+        stok: s.stok,
+        hpp: s.hpp,
+        harga_jual: s.harga_jual,
+        harga_reseller: s.harga_reseller
+      }))
+    }));
+    renderProductVariantGroups();
+    showToast('Kemasan & harga berhasil diduplikasi! Isi nama varian baru.');
   };
 
-  window.addProductVariantSizeLine = function(btn) {
-    const groupEl = btn.closest('.prod-var-group');
-    const listEl = groupEl?.querySelector('.pv-sizes-list');
-    if (!listEl) return;
-    const lastLine = listEl.lastElementChild;
-    const defaultSeed = lastLine ? {
+  window.removeProductVariantGroup = function(gIdx) {
+    if (productVariantGroups.length <= 1) return;
+    productVariantGroups.splice(gIdx, 1);
+    renderProductVariantGroups();
+  };
+
+  window.addSizeRowToGroup = function(gIdx) {
+    const grp = productVariantGroups[gIdx];
+    if (!grp) return;
+    const last = grp.sizes[grp.sizes.length - 1] || {};
+    grp.sizes.push(createEmptySizeRow({
       ukuran: '',
-      stok: lastLine.querySelector('.pv-stok')?.value || 20,
-      hpp: lastLine.querySelector('.pv-hpp')?.value || '',
-      harga_jual: lastLine.querySelector('.pv-umum')?.value || '',
-      harga_reseller: lastLine.querySelector('.pv-reseller')?.value || ''
-    } : { ukuran: '', stok: 20, hpp: '', harga_jual: '', harga_reseller: '' };
-    listEl.insertAdjacentHTML('beforeend', createProductVariantSizeLineHtml(defaultSeed));
-    refreshIcons();
+      stok: last.stok !== undefined ? last.stok : 25,
+      hpp: last.hpp || 0,
+      harga_jual: last.harga_jual || 0,
+      harga_reseller: last.harga_reseller || 0
+    }));
+    renderProductVariantGroups();
   };
 
-  window.removeProductVariantSizeLine = function(btn) {
-    const listEl = btn.closest('.pv-sizes-list');
-    if (!listEl) return;
-    if (listEl.querySelectorAll('.pv-size-line').length <= 1) {
-      return showToast('Minimal harus ada 1 ukuran kemasan di dalam varian ini');
-    }
-    btn.closest('.pv-size-line')?.remove();
+  window.removeSizeRowFromGroup = function(gIdx, sIdx) {
+    const grp = productVariantGroups[gIdx];
+    if (!grp || grp.sizes.length <= 1) return;
+    grp.sizes.splice(sIdx, 1);
+    renderProductVariantGroups();
+  };
+
+  window.updateProductVariantGroupName = function(gIdx, val) {
+    if (productVariantGroups[gIdx]) productVariantGroups[gIdx].varian_nama = val;
+  };
+
+  window.updateGroupSizeField = function(gIdx, sIdx, field, val) {
+    const sz = productVariantGroups[gIdx]?.sizes?.[sIdx];
+    if (!sz) return;
+    sz[field] = field === 'ukuran' ? val : Math.max(0, Number(val || 0));
+  };
+
+  window.openBarcodeScannerForProductInput = function() {
+    openCameraScannerModal('barcode', 'product_input');
   };
 
   window.openProductModal = function(prodId = null) {
@@ -2690,54 +2707,80 @@
     document.getElementById('prod-nama').value = p ? p.nama_produk : '';
     document.getElementById('prod-satuan').value = p ? (p.satuan || 'Botol') : 'Botol';
 
-    const container = document.getElementById('prod-variant-groups-container');
-    if (container) {
-      let groupsToRender = [];
-      if (p) {
-        if (p.has_varian && p.varian && p.varian.length > 0) {
+    if (p) {
+      if (p.has_varian && p.varian && p.varian.length > 0) {
+        const hasCompound = p.varian.some(v => String(v.nama_varian || '').includes('•'));
+        if (hasCompound) {
           const groupMap = new Map();
           p.varian.forEach(v => {
-            const parsed = extractVariantParts(v.nama_varian);
-            const key = parsed.aroma.toLowerCase();
-            if (!groupMap.has(key)) {
-              groupMap.set(key, { aroma: parsed.aroma, sizes: [] });
-            }
-            groupMap.get(key).sizes.push({
-              id: v.id || '',
-              ukuran: parsed.ukuran,
-              stok: v.stok !== undefined ? v.stok : 0,
-              hpp: v.hpp || 0,
-              harga_jual: v.harga_jual || 0,
-              harga_reseller: v.harga_reseller || v.harga_jual || 0
+            const parts = String(v.nama_varian || '').split('•').map(s => s.trim());
+            const vName = parts[0] || '';
+            const uName = parts.slice(1).join(' • ') || 'Standar';
+            if (!groupMap.has(vName)) groupMap.set(vName, []);
+            groupMap.get(vName).push({
+              id: v.id,
+              ukuran: uName,
+              stok: Number(v.stok || 0),
+              hpp: Number(v.hpp || 0),
+              harga_jual: Number(v.harga_jual || 0),
+              harga_reseller: Number(v.harga_reseller || v.harga_jual || 0)
             });
           });
-          groupsToRender = Array.from(groupMap.values());
+          productVariantGroups = Array.from(groupMap.entries()).map(([vName, sizes]) =>
+            createEmptyVariantGroup({ varian_nama: vName, sizes })
+          );
+        } else if (Array.isArray(p.aroma_list) && p.aroma_list.length > 0) {
+          productVariantGroups = p.aroma_list.map((aroma, idx) =>
+            createEmptyVariantGroup({
+              varian_nama: aroma,
+              sizes: p.varian.map(v => ({
+                id: idx === 0 ? v.id : undefined,
+                ukuran: v.nama_varian || 'Standar',
+                stok: Number(v.stok || 0),
+                hpp: Number(v.hpp || 0),
+                harga_jual: Number(v.harga_jual || 0),
+                harga_reseller: Number(v.harga_reseller || v.harga_jual || 0)
+              }))
+            })
+          );
         } else {
-          groupsToRender = [{
-            aroma: '',
-            sizes: [{
-              id: '',
-              ukuran: 'Standar',
-              stok: p.stok || 0,
-              hpp: p.hpp || 0,
-              harga_jual: p.harga_jual || 0,
-              harga_reseller: p.harga_reseller || p.harga_jual || 0
-            }]
-          }];
+          productVariantGroups = [
+            createEmptyVariantGroup({
+              varian_nama: '',
+              sizes: p.varian.map(v => ({
+                id: v.id,
+                ukuran: v.nama_varian || 'Standar',
+                stok: Number(v.stok || 0),
+                hpp: Number(v.hpp || 0),
+                harga_jual: Number(v.harga_jual || 0),
+                harga_reseller: Number(v.harga_reseller || v.harga_jual || 0)
+              }))
+            })
+          ];
         }
       } else {
-        groupsToRender = [
-          {
-            aroma: 'Vanilla',
-            sizes: [
-              { ukuran: '250 ml', stok: 25, hpp: 8000, harga_jual: 14000, harga_reseller: 11500 },
-              { ukuran: '500 ml', stok: 15, hpp: 15000, harga_jual: 25000, harga_reseller: 21000 }
-            ]
-          }
+        productVariantGroups = [
+          createEmptyVariantGroup({
+            varian_nama: '',
+            sizes: [{
+              ukuran: 'Standar',
+              stok: Number(p.stok || 0),
+              hpp: Number(p.hpp || 0),
+              harga_jual: Number(p.harga_jual || 0),
+              harga_reseller: Number(p.harga_reseller || p.harga_jual || 0)
+            }]
+          })
         ];
       }
-      container.innerHTML = groupsToRender.map((g, i) => createProductVariantGroupHtml(g, i)).join('');
+    } else {
+      productVariantGroups = [
+        createEmptyVariantGroup({
+          varian_nama: '',
+          sizes: [{ ukuran: '250 ml', stok: 25, hpp: 8000, harga_jual: 14000, harga_reseller: 11500 }]
+        })
+      ];
     }
+    renderProductVariantGroups();
 
     const imgUrl = p ? (p.gambar_url || '') : '';
     document.getElementById('prod-gambar').value = imgUrl;
@@ -2746,10 +2789,6 @@
     updateProductPhotoPreview(imgUrl);
 
     openModal('modal-product');
-  };
-
-  window.openBarcodeScannerForProductInput = function() {
-    openCameraScannerModal('barcode', 'product_sku');
   };
 
   function updateProductPhotoPreview(dataUrl) {
@@ -2800,44 +2839,37 @@
     e.preventDefault();
     const id = document.getElementById('prod-id').value;
     const existingProd = id ? state.products.find(x => x.id === id) : null;
-    const barcodeVal = document.getElementById('prod-barcode').value.trim();
 
-    const parsedLines = [];
-    const groupEls = Array.from(document.querySelectorAll('#prod-variant-groups-container .prod-var-group'));
-    groupEls.forEach((groupEl, gIdx) => {
-      const aroma = (groupEl.querySelector('.pv-group-aroma')?.value || '').trim();
-      const sizeEls = Array.from(groupEl.querySelectorAll('.pv-size-line'));
-      sizeEls.forEach((lineEl, sIdx) => {
-        const existingVarId = lineEl.getAttribute('data-var-id');
-        const ukuran = (lineEl.querySelector('.pv-ukuran')?.value || '').trim() || `Ukuran ${sIdx + 1}`;
-        const nama_varian = formatVariantDisplayName(aroma, ukuran);
-        const hpp = Math.max(0, Number(lineEl.querySelector('.pv-hpp')?.value || 0));
-        const harga_jual = Math.max(0, Number(lineEl.querySelector('.pv-umum')?.value || 0));
-        const harga_reseller = Math.max(0, Number(lineEl.querySelector('.pv-reseller')?.value || harga_jual));
-        const stok = Math.max(0, Number(lineEl.querySelector('.pv-stok')?.value || 0));
-        parsedLines.push({
-          id: existingVarId || (`var-${Date.now()}-${gIdx}-${sIdx}`),
-          aroma,
-          ukuran,
-          nama_varian,
-          hpp,
-          harga_jual,
-          harga_reseller,
-          stok
+    const validGroups = productVariantGroups.length > 0 ? productVariantGroups : [createEmptyVariantGroup()];
+    const aromaList = [...new Set(validGroups.map(g => g.varian_nama.trim()).filter(Boolean))];
+    const flattenedVariants = [];
+
+    validGroups.forEach((grp, gIdx) => {
+      const vName = grp.varian_nama.trim();
+      grp.sizes.forEach((sz, sIdx) => {
+        const uName = (sz.ukuran || '').trim() || 'Standar';
+        const combinedName = vName ? `${vName} • ${uName}` : uName;
+        flattenedVariants.push({
+          id: sz.id || ('var-' + Date.now() + '-' + gIdx + '-' + sIdx),
+          nama_varian: combinedName,
+          hpp: Math.max(0, Number(sz.hpp || 0)),
+          harga_jual: Math.max(0, Number(sz.harga_jual || 0)),
+          harga_reseller: Math.max(0, Number(sz.harga_reseller || sz.harga_jual || 0)),
+          stok: Math.max(0, Number(sz.stok || 0))
         });
       });
     });
 
-    const aromaList = [...new Set(parsedLines.map(r => r.aroma).filter(Boolean))];
-    const isMultiVarian = parsedLines.length > 1
+    const isMultiVarian = flattenedVariants.length > 1
       || aromaList.length > 0
-      || (parsedLines.length === 1 && parsedLines[0].nama_varian.toLowerCase() !== 'standar');
-    const firstRow = parsedLines[0] || { hpp: 0, harga_jual: 0, harga_reseller: 0, stok: 0 };
-    const totalStokSum = parsedLines.reduce((sum, v) => sum + Number(v.stok || 0), 0);
+      || (flattenedVariants.length === 1 && flattenedVariants[0].nama_varian.toLowerCase() !== 'standar');
+
+    const totalStokSum = flattenedVariants.reduce((sum, v) => sum + Number(v.stok || 0), 0);
+    const firstRow = flattenedVariants[0] || { hpp: 0, harga_jual: 0, harga_reseller: 0 };
 
     const payload = {
       nama_produk: document.getElementById('prod-nama').value.trim(),
-      barcode: barcodeVal,
+      barcode: document.getElementById('prod-barcode').value.trim(),
       kategori_id: document.getElementById('prod-kategori').value,
       gambar_url: document.getElementById('prod-gambar').value.trim(),
       satuan: document.getElementById('prod-satuan').value.trim() || 'Botol',
@@ -2848,7 +2880,7 @@
       min_stok: existingProd ? (existingProd.min_stok || 5) : 5,
       aroma_list: aromaList,
       has_varian: isMultiVarian,
-      varian: isMultiVarian ? parsedLines : []
+      varian: isMultiVarian ? flattenedVariants : []
     };
 
     if (IS_PREVIEW) {
@@ -2878,17 +2910,17 @@
       stok: payload.stok,
       min_stok: payload.min_stok,
       has_varian: payload.has_varian,
-      grosir_tiers: aromaList.length > 0 ? [{ aroma_list: aromaList }] : []
+      grosir_tiers: { aroma_list: payload.aroma_list }
     };
 
     let savedProdId = id;
     if (id) {
-      const { error: updErr } = await supabase.from('produk').update(dbPayload).eq('id', id);
-      if (updErr) return showToast('Gagal menyimpan produk: ' + updErr.message);
+      const { error } = await supabase.from('produk').update(dbPayload).eq('id', id);
+      if (error) return showToast('Gagal menyimpan produk: ' + error.message);
       await supabase.from('produk_varian').delete().eq('produk_id', id);
     } else {
-      const { data, error: insErr } = await supabase.from('produk').insert(dbPayload).select().single();
-      if (insErr) return showToast('Gagal menambah produk: ' + insErr.message);
+      const { data, error } = await supabase.from('produk').insert(dbPayload).select().single();
+      if (error) return showToast('Gagal menambah produk: ' + error.message);
       savedProdId = data?.id;
     }
 
@@ -2912,64 +2944,7 @@
     if (!document.getElementById('modal-pos').classList.contains('hidden')) renderPosCatalog();
     if (!document.getElementById('page-opname').classList.contains('hidden')) renderOpname();
     renderDashboard();
-    showToast('Produk & varian tersimpan ke database');
-  };
-
-  let pendingDeleteProductId = null;
-
-  window.openDeleteProductModal = function(prodId) {
-    if (state.user?.role !== 'owner') return;
-    const p = state.products.find(x => x.id === prodId);
-    if (!p) return;
-    pendingDeleteProductId = prodId;
-    const nameEl = document.getElementById('del-prod-name');
-    if (nameEl) nameEl.textContent = p.nama_produk;
-    openModal('modal-delete-product');
-  };
-
-  window.confirmDeleteProduct = async function() {
-    if (!pendingDeleteProductId) return;
-    const prodId = pendingDeleteProductId;
-    const p = state.products.find(x => x.id === prodId);
-    const prodName = p ? p.nama_produk : 'Produk';
-
-    if (IS_PREVIEW) {
-      state.products = state.products.filter(x => x.id !== prodId);
-      pendingDeleteProductId = null;
-      closeModal('modal-delete-product');
-      renderProducts();
-      if (!document.getElementById('modal-pos').classList.contains('hidden')) renderPosCatalog();
-      if (!document.getElementById('page-opname').classList.contains('hidden')) renderOpname();
-      renderDashboard();
-      return showToast(`"${prodName}" berhasil dihapus`);
-    }
-
-    const btn = document.getElementById('btn-confirm-delete-product');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Menghapus...';
-    }
-
-    await supabase.from('produk_varian').delete().eq('produk_id', prodId);
-    const { error } = await supabase.from('produk').delete().eq('id', prodId);
-
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Ya, Hapus';
-    }
-
-    if (error) {
-      return showToast('Gagal menghapus produk: ' + error.message);
-    }
-
-    pendingDeleteProductId = null;
-    await loadSupabaseData();
-    closeModal('modal-delete-product');
-    renderProducts();
-    if (!document.getElementById('modal-pos').classList.contains('hidden')) renderPosCatalog();
-    if (!document.getElementById('page-opname').classList.contains('hidden')) renderOpname();
-    renderDashboard();
-    showToast(`"${prodName}" berhasil dihapus dari katalog`);
+    showToast('Produk tersimpan ke database');
   };
 
   // KASIR POS & KULAKAN
@@ -3081,17 +3056,17 @@
       const isOutOfStock = isJual && totalStok <= 0;
       const hasVarian = (p.has_varian && p.varian?.length) || (p.aroma_list && p.aroma_list.length > 0);
       return `
-        <button type="button" ${isOutOfStock ? 'disabled' : `onclick="handlePosCardClick('${p.id}')"`} class="bg-white border ${isOutOfStock ? 'border-rose-200 bg-gray-50/80 opacity-65 cursor-not-allowed' : 'border-gray-200/80 hover:border-[#1D63DC] active:scale-[0.98]'} rounded-2xl p-3 text-left flex flex-col justify-between transition shadow-sm">
+        <button type="button" ${isOutOfStock ? 'disabled' : ''} onclick="${isOutOfStock ? "showToast('Stok produk habis!')" : `handlePosCardClick('${p.id}')`}" class="bg-white border border-gray-200/80 rounded-2xl p-3 text-left flex flex-col justify-between ${isOutOfStock ? 'opacity-60 cursor-not-allowed' : 'hover:border-[#1D63DC] active:scale-[0.98]'} transition shadow-sm">
           <div>
             <div class="flex items-center justify-between gap-1 text-[10px]">
-              <span class="${isOutOfStock ? 'text-rose-600 font-extrabold' : 'text-gray-400 font-semibold'}">${isOutOfStock ? 'Stok Habis' : 'Stok: ' + totalStok}</span>
+              <span class="${isOutOfStock ? 'text-rose-600 font-bold' : 'text-gray-400 font-semibold'}">${isOutOfStock ? 'Stok Habis' : `Stok: ${totalStok}`}</span>
               ${hasVarian ? '<span class="px-1.5 py-0.5 rounded bg-blue-50 text-[#1D63DC] font-extrabold">+Varian</span>' : ''}
             </div>
             <h4 class="font-bold text-xs text-gray-900 mt-1 line-clamp-2 leading-snug">${p.nama_produk}</h4>
           </div>
           <div class="pt-2 mt-2 border-t border-gray-100 flex items-center justify-between">
-            <strong class="text-xs font-extrabold ${isOutOfStock ? 'text-gray-400' : (isJual ? 'text-[#0F52BA]' : 'text-amber-700')}">${formatRp(price)}</strong>
-            <span class="w-6 h-6 rounded-full ${isOutOfStock ? 'bg-gray-200 text-gray-400' : 'bg-blue-50 text-[#0F52BA]'} flex items-center justify-center font-bold text-sm">${isOutOfStock ? '×' : '+'}</span>
+            <strong class="text-xs font-extrabold ${isJual ? 'text-[#0F52BA]' : 'text-amber-700'}">${formatRp(price)}</strong>
+            <span class="w-6 h-6 rounded-full ${isOutOfStock ? 'bg-gray-200 text-gray-400' : 'bg-blue-50 text-[#0F52BA]'} flex items-center justify-center font-bold text-sm">+</span>
           </div>
         </button>
       `;
@@ -3182,7 +3157,6 @@
     const totalQty = state.cart.reduce((s, c) => s + c.qty, 0);
     const totalVal = state.cart.reduce((s, c) => s + c.qty * c.harga_satuan, 0);
 
-    // Update Panel Mode Kasir Jual
     document.getElementById('pos-cart-count').textContent = totalQty;
     document.getElementById('pos-cart-total').textContent = formatRp(totalVal);
 
@@ -3209,7 +3183,6 @@
           </div>
         `).join('');
 
-    // Update Panel Mode Kulakan / Stok Masuk
     const klkCountEl = document.getElementById('kulakan-cart-count');
     if (klkCountEl) {
       klkCountEl.textContent = totalQty;
@@ -3276,7 +3249,6 @@
       items: itemsPayload
     };
 
-    // Tambah stok produk & varian
     for (const c of state.cart) {
       const prod = state.products.find(p => p.id === c.produk_id);
       if (!prod) continue;
@@ -3435,7 +3407,6 @@
     document.getElementById('checkout-paid-input').value = '';
     document.getElementById('checkout-wa-input').value = '';
 
-    // Muat QRIS & Rekening Toko dari Pengaturan
     const qrisContainer = document.getElementById('checkout-qris-image-container');
     if (qrisContainer) {
       if (state.settings.qris_url) {
@@ -3700,34 +3671,26 @@
     });
   };
 
-  // PEMINDAI KAMERA 2 MODE & INPUT BARCODE PRODUK
+  // PEMINDAI KAMERA 2 MODE (KASIR & SCAN BARCODE TAMBAH PRODUK)
   window.openCameraScannerModal = function(initialMode = 'barcode', target = 'pos') {
     state.scanner.target = target;
-    state.scanner.lastCode = '';
-    state.scanner.lastScanAt = 0;
-    const isProductTarget = target === 'product_sku';
-
-    if (!isProductTarget) {
+    const isProductInput = target === 'product_input';
+    if (!isProductInput) {
       state.posMode = 'jual';
     }
 
+    document.getElementById('scanner-mode-tabs').classList.toggle('hidden', isProductInput);
+    document.getElementById('scanner-cart-panel').classList.toggle('hidden', isProductInput);
+
     switchScannerMode(initialMode);
-
-    const modeTabs = document.getElementById('scanner-mode-tabs');
-    const cartPanel = document.getElementById('scanner-cart-panel');
-    const quickChips = document.getElementById('scanner-quick-chips');
-    if (modeTabs) modeTabs.classList.toggle('hidden', isProductTarget);
-    if (cartPanel) cartPanel.classList.toggle('hidden', isProductTarget);
-    if (quickChips) quickChips.classList.toggle('hidden', isProductTarget);
-
-    if (isProductTarget) {
-      document.getElementById('scanner-title').textContent = 'Scan Barcode Produk';
-      document.getElementById('scanner-subtitle').textContent = 'Arahkan kamera ke barcode kemasan produk';
-    } else {
+    if (!isProductInput) {
       renderScannerQuickChips();
       renderScannerCart();
+    } else {
+      document.getElementById('scanner-title').textContent = 'Scan Barcode Kemasan Produk';
+      document.getElementById('scanner-subtitle').textContent = 'Arahkan kamera ke barcode produk untuk mengisi kode otomatis';
+      document.getElementById('scanner-quick-chips').innerHTML = '';
     }
-
     openModal('modal-camera-scanner');
     startCameraStream();
   };
@@ -3747,10 +3710,12 @@
       ? 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#1D63DC] text-white flex items-center gap-1.5 transition'
       : 'px-3.5 py-1.5 rounded-full text-xs font-bold text-gray-200 flex items-center gap-1.5 transition';
 
-    document.getElementById('scanner-title').textContent = isBarcode ? 'Scan Barcode Kasir' : 'Scan Produk Tanpa Barcode';
-    document.getElementById('scanner-subtitle').textContent = isBarcode
-      ? 'Arahkan kamera ke barcode / QR produk'
-      : 'Arahkan kamera ke kemasan produk lalu tekan Jepret';
+    if (state.scanner.target !== 'product_input') {
+      document.getElementById('scanner-title').textContent = isBarcode ? 'Scan Barcode Kasir' : 'Scan Produk Tanpa Barcode';
+      document.getElementById('scanner-subtitle').textContent = isBarcode
+        ? 'Arahkan kamera ke barcode / QR produk'
+        : 'Arahkan kamera ke kemasan produk lalu tekan Jepret';
+    }
     document.getElementById('scanner-laser-line').classList.toggle('hidden', !isBarcode);
     document.getElementById('btn-snap-nobarcode').classList.toggle('hidden', isBarcode);
     refreshIcons();
@@ -3797,16 +3762,16 @@
       try {
         const codes = await detector.detect(videoEl);
         if (codes && codes.length > 0) {
-          const val = String(codes[0].rawValue || '').trim();
+          const detected = String(codes[0].rawValue || '').trim();
           const now = Date.now();
-          if (val && (val !== state.scanner.lastCode || now - state.scanner.lastScanAt > 1600)) {
-            state.scanner.lastCode = val;
+          if (detected && (detected !== state.scanner.lastCode || now - state.scanner.lastScanAt > 1800)) {
+            state.scanner.lastCode = detected;
             state.scanner.lastScanAt = now;
-            processScannedCode(val);
+            processScannedCode(detected);
           }
         }
       } catch (_) {}
-    }, 450);
+    }, 550);
   }
 
   function stopCameraStream() {
@@ -3828,17 +3793,20 @@
   };
 
   function renderScannerQuickChips() {
-    document.getElementById('scanner-quick-chips').innerHTML = state.products.slice(0, 4).map(p => `
-      <button type="button" onclick="processScannedCode('${p.barcode || p.id}')" class="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold whitespace-nowrap backdrop-blur-sm">
-        ⚡ ${p.barcode || 'SCAN'} • ${p.nama_produk.slice(0, 14)}
-      </button>
-    `).join('');
+    document.getElementById('scanner-quick-chips').innerHTML = state.products
+      .filter(p => getTotalStock(p) > 0)
+      .slice(0, 4)
+      .map(p => `
+        <button type="button" onclick="processScannedCode('${p.barcode || p.id}')" class="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold whitespace-nowrap backdrop-blur-sm">
+          ⚡ ${p.barcode || 'SCAN'} • ${p.nama_produk.slice(0, 14)}
+        </button>
+      `).join('');
   }
 
   window.triggerNoBarcodeMatch = function() {
-    const availableProds = state.products.filter(p => getTotalStock(p) > 0);
-    if (availableProds.length === 0) return showToast('Semua stok produk sedang habis');
-    const randomProd = availableProds[Math.floor(Math.random() * availableProds.length)];
+    const available = state.products.filter(p => getTotalStock(p) > 0);
+    if (available.length === 0) return showToast('Belum ada produk dengan stok tersedia');
+    const randomProd = available[Math.floor(Math.random() * available.length)];
     showToast(`Produk terdeteksi: ${randomProd.nama_produk}`);
     processScannedCode(randomProd.barcode || randomProd.id);
   };
@@ -3847,13 +3815,11 @@
     const code = String(rawCode || '').trim();
     if (!code) return;
 
-    // Jika dibuka dari modal Tambah/Edit Produk untuk mengisi Kode Barcode kemasan
-    if (state.scanner.target === 'product_sku') {
-      const skuInput = document.getElementById('prod-barcode');
-      if (skuInput) skuInput.value = code;
+    if (state.scanner.target === 'product_input') {
+      const barcodeInput = document.getElementById('prod-barcode');
+      if (barcodeInput) barcodeInput.value = code;
       closeCameraScannerModal();
-      showToast(`Barcode "${code}" berhasil dipindai`);
-      return;
+      return showToast(`Barcode "${code}" berhasil dipindai`);
     }
 
     const prod = state.products.find(p => (p.barcode || '').toLowerCase() === code.toLowerCase() || p.id === code);
@@ -3863,26 +3829,41 @@
       return showToast(`Stok "${prod.nama_produk}" habis!`);
     }
 
-    const hasOptions = (prod.has_varian && prod.varian?.length > 0) || (prod.aroma_list && prod.aroma_list.length > 0);
-    if (hasOptions) {
+    const hasMultipleChoices = (prod.has_varian && prod.varian && prod.varian.length > 1)
+      || (prod.aroma_list && prod.aroma_list.length > 1);
+    if (hasMultipleChoices) {
       openVariantSelectorModal(prod.id, true);
       return;
     }
 
-    if (Number(prod.stok || 0) <= 0) {
-      return showToast(`Stok "${prod.nama_produk}" habis!`);
+    if (prod.has_varian && prod.varian?.length) {
+      const v = prod.varian.find(x => Number(x.stok || 0) > 0) || prod.varian[0];
+      if (Number(v.stok || 0) <= 0) return showToast(`Stok "${prod.nama_produk}" habis!`);
+      const aroma = prod.aroma_list && prod.aroma_list.length ? prod.aroma_list[0] : '';
+      const label = aroma ? `${prod.nama_produk} (${aroma} • ${extractSizeLabel(v.nama_varian)})` : `${prod.nama_produk} (${extractSizeLabel(v.nama_varian)})`;
+      addItemToCart({
+        key: `${prod.id}_${aroma || 'std'}_${v.id}_umum`,
+        produk_id: prod.id,
+        varian_id: v.id,
+        nama_item: label,
+        qty: 1,
+        hpp_satuan: Number(v.hpp || 0),
+        harga_satuan: Number(v.harga_jual || 0),
+        max_stok: Number(v.stok || 0)
+      });
+    } else {
+      if (Number(prod.stok || 0) <= 0) return showToast(`Stok "${prod.nama_produk}" habis!`);
+      addItemToCart({
+        key: `${prod.id}_std_umum`,
+        produk_id: prod.id,
+        varian_id: null,
+        nama_item: prod.nama_produk,
+        qty: 1,
+        hpp_satuan: Number(prod.hpp || 0),
+        harga_satuan: Number(prod.harga_jual || 0),
+        max_stok: Number(prod.stok || 0)
+      });
     }
-
-    addItemToCart({
-      key: `${prod.id}_std_umum`,
-      produk_id: prod.id,
-      varian_id: null,
-      nama_item: prod.nama_produk,
-      qty: 1,
-      hpp_satuan: Number(prod.hpp || 0),
-      harga_satuan: Number(prod.harga_jual || 0),
-      max_stok: Number(prod.stok || 0)
-    });
   };
 
   function renderScannerCart() {
@@ -4035,7 +4016,6 @@
     document.getElementById('lap-asset-value').textContent = formatRp(assetValue);
     document.getElementById('lap-low-stock-note').textContent = `${lowStockCount} stok menipis`;
 
-    // Render Grafik Batang Omzet & Laba
     const chartContainer = document.getElementById('lap-chart-container');
     if (chartContainer) {
       const groupedMap = new Map();
@@ -4102,16 +4082,9 @@
       '09': 'September', '10': 'Oktober', '11': 'November', '12': 'Desember'
     };
     const periodeLabel = `${monthNames[monthFilter] || 'Semua Bulan'} ${yearFilter === 'ALL' ? 'Semua Tahun' : yearFilter}`;
-
-    // 1. Mengambil Data Sesuai Filter Aktif
     const salesList = getFilteredLaporanSales();
 
-    // 2. Menyusun Baris Tabel & Menghitung Grand Total
-    let sumSub = 0;
-    let sumDisc = 0;
-    let sumTotal = 0;
-    let sumModal = 0;
-    let sumProfit = 0;
+    let sumSub = 0, sumDisc = 0, sumTotal = 0, sumModal = 0, sumProfit = 0;
 
     const rowsHtml = salesList.length === 0
       ? `<tr><td colspan="10" style="text-align:center; padding:12px; border:1px solid #CBD5E1; color:#64748B;">Tidak ada transaksi penjualan pada periode ${periodeLabel}</td></tr>`
@@ -4128,9 +4101,7 @@
           sumModal += tModal;
           sumProfit += tProfit;
 
-          const itemsSummary = (t.items || [])
-            .map(it => `${it.nama_item} (${it.qty}x)`)
-            .join(', ') || '-';
+          const itemsSummary = (t.items || []).map(it => `${it.nama_item} (${it.qty}x)`).join(', ') || '-';
           const tglStr = (t.created_at || todayISO).slice(0, 10);
 
           return `
@@ -4150,77 +4121,29 @@
         }).join('');
 
     const fileName = `Laporan-Keuangan-${storeName.replace(/\s+/g, '-')}-${yearFilter}-${monthFilter}.xls`;
-
-    // 3. Membungkus dalam Struktur XML/HTML Excel (HTML-Table to Excel .xls)
     const excelTemplate = `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office"
-            xmlns:x="urn:schemas-microsoft-com:office:excel"
-            xmlns="http://www.w3.org/TR/REC-html40">
-      <head>
-        <meta charset="UTF-8" />
-        <!--[if gte mso 9]>
-        <xml>
-          <x:ExcelWorkbook>
-            <x:ExcelWorksheets>
-              <x:ExcelWorksheet>
-                <x:Name>Laporan Keuangan</x:Name>
-                <x:WorksheetOptions>
-                  <x:DisplayGridlines/>
-                </x:WorksheetOptions>
-              </x:ExcelWorksheet>
-            </x:ExcelWorksheets>
-          </x:ExcelWorkbook>
-        </xml>
-        <![endif]-->
-        <style>
-          body { font-family: Arial, sans-serif; font-size: 11pt; }
-          table { border-collapse: collapse; width: 100%; }
-          th { background-color: #0F52BA; color: #FFFFFF; font-weight: bold; border: 1px solid #0F52BA; padding: 8px; text-align: center; }
-        </style>
-      </head>
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="UTF-8" /><style>body{font-family:Arial,sans-serif;font-size:11pt;}table{border-collapse:collapse;width:100%;}th{background-color:#0F52BA;color:#FFFFFF;font-weight:bold;border:1px solid #0F52BA;padding:8px;text-align:center;}</style></head>
       <body>
         <table>
-          <tr>
-            <td colspan="10" style="font-size:15pt; font-weight:bold; color:#0F52BA; padding:6px 0;">
-              LAPORAN KEUANGAN &amp; PENJUALAN - ${storeName}
-            </td>
-          </tr>
-          <tr>
-            <td colspan="10" style="font-size:10pt; color:#475569; padding-bottom:10px;">
-              Periode: ${periodeLabel} | Dicetak: ${new Date().toLocaleString('id-ID')}
-            </td>
-          </tr>
-          <thead>
-            <tr>
-              <th>No</th>
-              <th>Tanggal</th>
-              <th>No. Faktur</th>
-              <th>Kasir</th>
-              <th>Rincian Item Terjual</th>
-              <th>Subtotal (Rp)</th>
-              <th>Diskon (Rp)</th>
-              <th>Total Omzet (Rp)</th>
-              <th>Modal / HPP (Rp)</th>
-              <th>Laba Bersih (Rp)</th>
-            </tr>
-          </thead>
+          <tr><td colspan="10" style="font-size:15pt;font-weight:bold;color:#0F52BA;padding:6px 0;">LAPORAN KEUANGAN &amp; PENJUALAN - ${storeName}</td></tr>
+          <tr><td colspan="10" style="font-size:10pt;color:#475569;padding-bottom:10px;">Periode: ${periodeLabel} | Dicetak: ${new Date().toLocaleString('id-ID')}</td></tr>
+          <thead><tr><th>No</th><th>Tanggal</th><th>No. Faktur</th><th>Kasir</th><th>Rincian Item Terjual</th><th>Subtotal (Rp)</th><th>Diskon (Rp)</th><th>Total Omzet (Rp)</th><th>Modal / HPP (Rp)</th><th>Laba Bersih (Rp)</th></tr></thead>
           <tbody>
             ${rowsHtml}
-            <tr style="background-color:#EFF6FF; font-weight:bold;">
-              <td colspan="5" style="border:1px solid #94A3B8; padding:8px; text-align:right; color:#0F52BA;">GRAND TOTAL</td>
-              <td style="border:1px solid #94A3B8; padding:8px; text-align:right;">${sumSub}</td>
-              <td style="border:1px solid #94A3B8; padding:8px; text-align:right;">${sumDisc}</td>
-              <td style="border:1px solid #94A3B8; padding:8px; text-align:right; color:#0F52BA;">${sumTotal}</td>
-              <td style="border:1px solid #94A3B8; padding:8px; text-align:right;">${sumModal}</td>
-              <td style="border:1px solid #94A3B8; padding:8px; text-align:right; color:#059669;">${sumProfit}</td>
+            <tr style="background-color:#EFF6FF;font-weight:bold;">
+              <td colspan="5" style="border:1px solid #94A3B8;padding:8px;text-align:right;color:#0F52BA;">GRAND TOTAL</td>
+              <td style="border:1px solid #94A3B8;padding:8px;text-align:right;">${sumSub}</td>
+              <td style="border:1px solid #94A3B8;padding:8px;text-align:right;">${sumDisc}</td>
+              <td style="border:1px solid #94A3B8;padding:8px;text-align:right;color:#0F52BA;">${sumTotal}</td>
+              <td style="border:1px solid #94A3B8;padding:8px;text-align:right;">${sumModal}</td>
+              <td style="border:1px solid #94A3B8;padding:8px;text-align:right;color:#059669;">${sumProfit}</td>
             </tr>
           </tbody>
         </table>
-      </body>
-      </html>
+      </body></html>
     `;
 
-    // 4. Langsung unduh file Excel (.xls) ke perangkat
     try {
       const blob = new Blob(['\ufeff', excelTemplate], { type: 'application/vnd.ms-excel;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -4368,7 +4291,6 @@
   window.deleteEmployee = async function(empId) {
     const emp = state.employees.find(x => x.id === empId);
     if (!emp) return;
-    if (!confirm(`Hapus akun kasir "${emp.nama}" (@${emp.username})?`)) return;
 
     if (IS_PREVIEW) {
       state.employees = state.employees.filter(x => x.id !== empId);
@@ -4417,9 +4339,12 @@
   window.renderOpname = function() {
     document.getElementById('opname-list-container').innerHTML = state.products.map(p => `
       <div class="bg-white border border-gray-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
-        <div><strong class="text-xs font-bold text-gray-900 block">${p.nama_produk}</strong><span class="text-[11px] text-gray-500">Total Stok: ${getTotalStock(p)} ${p.satuan}</span></div>
+        <div>
+          <strong class="text-xs font-bold text-gray-900 block">${p.nama_produk}</strong>
+          <span class="text-[11px] text-gray-500">Total Stok: ${getTotalStock(p)} ${p.satuan}</span>
+        </div>
         <div class="flex items-center gap-1.5">
-          <input type="number" min="0" id="opn-val-${p.id}" placeholder="Stok fisik" class="w-24 px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-center placeholder:font-normal placeholder:text-gray-400" />
+          <input type="number" min="0" id="opn-val-${p.id}" placeholder="Stok fisik" class="w-24 px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-center placeholder:font-normal placeholder:text-gray-400 focus:outline-none focus:border-[#1D63DC]" />
           <button type="button" onclick="saveOpnameStock('${p.id}')" class="px-3 py-1.5 rounded-xl royal-gradient text-white text-xs font-bold">Update</button>
         </div>
       </div>
@@ -4427,11 +4352,10 @@
   };
 
   window.saveOpnameStock = async function(prodId) {
-    const rawVal = document.getElementById('opn-val-' + prodId)?.value;
-    if (rawVal === '' || rawVal === null || rawVal === undefined) {
-      return showToast('Masukkan jumlah stok fisik terlebih dahulu');
-    }
-    const newVal = Number(rawVal);
+    const inp = document.getElementById('opn-val-' + prodId);
+    const rawVal = (inp?.value || '').trim();
+    if (rawVal === '') return showToast('Masukkan jumlah stok fisik baru terlebih dahulu');
+    const newVal = Math.max(0, Number(rawVal));
     const p = state.products.find(x => x.id === prodId);
     if (!p) return;
     p.stok = newVal;
