@@ -777,7 +777,7 @@
       <div id="scanner-cart-list" class="flex-1 overflow-y-auto py-3 space-y-2 min-h-[90px]"></div>
       <button type="button" onclick="finishScanToCheckout()" id="btn-scanner-checkout" disabled class="w-full py-3.5 rounded-2xl royal-gradient disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg">
         <i data-lucide="check-circle-2" class="w-4 h-4"></i>
-        <span id="btn-scanner-checkout-label">Selesai & Bayar (0 item)</span>
+        <span id="btn-scanner-checkout-label">Selesai (0 item)</span>
       </button>
     </div>
   </div>
@@ -3891,7 +3891,7 @@
     document.getElementById('scanner-cart-badge').textContent = `${totalQty} item`;
     document.getElementById('scanner-cart-total').textContent = formatRp(totalVal);
     document.getElementById('btn-scanner-checkout').disabled = state.cart.length === 0;
-    document.getElementById('btn-scanner-checkout-label').textContent = `Selesai & Bayar (${totalQty} item)`;
+    document.getElementById('btn-scanner-checkout-label').textContent = `Selesai (${totalQty} item)`;
 
     document.getElementById('scanner-cart-list').innerHTML = state.cart.length === 0
       ? '<div class="text-center text-xs text-gray-400 py-5">Belum ada barang yang discan</div>'
@@ -3912,7 +3912,7 @@
 
   window.finishScanToCheckout = function() {
     closeCameraScannerModal();
-    openCheckoutModal();
+    openPosModal('jual');
   };
 
   // RENDER TRANSAKSI, LAPORAN, HUTANG, PELANGGAN, KARYAWAN, ARUS KAS, OPNAME
@@ -4419,7 +4419,7 @@
       <div class="bg-white border border-gray-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
         <div><strong class="text-xs font-bold text-gray-900 block">${p.nama_produk}</strong><span class="text-[11px] text-gray-500">Total Stok: ${getTotalStock(p)} ${p.satuan}</span></div>
         <div class="flex items-center gap-1.5">
-          <input type="number" id="opn-val-${p.id}" value="${p.stok}" class="w-20 px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-center" />
+          <input type="number" min="0" id="opn-val-${p.id}" placeholder="Stok fisik" class="w-24 px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-center placeholder:font-normal placeholder:text-gray-400" />
           <button type="button" onclick="saveOpnameStock('${p.id}')" class="px-3 py-1.5 rounded-xl royal-gradient text-white text-xs font-bold">Update</button>
         </div>
       </div>
@@ -4427,7 +4427,11 @@
   };
 
   window.saveOpnameStock = async function(prodId) {
-    const newVal = Number(document.getElementById('opn-val-' + prodId).value);
+    const rawVal = document.getElementById('opn-val-' + prodId)?.value;
+    if (rawVal === '' || rawVal === null || rawVal === undefined) {
+      return showToast('Masukkan jumlah stok fisik terlebih dahulu');
+    }
+    const newVal = Number(rawVal);
     const p = state.products.find(x => x.id === prodId);
     if (!p) return;
     p.stok = newVal;
