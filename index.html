@@ -2495,6 +2495,476 @@
     }
   };
 
+  // MODAL TAMBAH / EDIT PRODUK (OWNER)
+  function renderProductCategoryDropdown(selectedCatId) {
+    const catSelect = document.getElementById('prod-kategori');
+    if (!catSelect) return;
+    catSelect.innerHTML = state.categories.map(c => `<option value="${c.id}">${c.nama_kategori}</option>`).join('');
+    if (selectedCatId && state.categories.some(c => c.id === selectedCatId)) {
+      catSelect.value = selectedCatId;
+    }
+  }
+
+  window.toggleQuickAddCategoryBox = function(forceOpen) {
+    const box = document.getElementById('prod-quick-category-box');
+    const inp = document.getElementById('prod-quick-category-input');
+    if (!box) return;
+    const willOpen = typeof forceOpen === 'boolean' ? forceOpen : box.classList.contains('hidden');
+    box.classList.toggle('hidden', !willOpen);
+    if (willOpen && inp) {
+      inp.value = '';
+      setTimeout(() => inp.focus(), 50);
+    }
+    refreshIcons();
+  };
+
+  window.saveQuickProductCategory = async function() {
+    const inp = document.getElementById('prod-quick-category-input');
+    const namaKategori = (inp?.value || '').trim();
+    if (!namaKategori) return showToast('Masukkan nama kategori baru');
+
+    const existing = state.categories.find(c => c.nama_kategori.toLowerCase() === namaKategori.toLowerCase());
+    if (existing) {
+      renderProductCategoryDropdown(existing.id);
+      toggleQuickAddCategoryBox(false);
+      return showToast(`Kategori "${existing.nama_kategori}" dipilih`);
+    }
+
+    let newCat = { id: 'cat-' + Date.now(), nama_kategori: namaKategori };
+    if (!IS_PREVIEW && supabase) {
+      const { data, error } = await supabase
+        .from('kategori')
+        .insert({ nama_kategori: namaKategori })
+        .select()
+        .single();
+      if (error) return showToast('Gagal menambah kategori: ' + error.message);
+      if (data) newCat = data;
+    }
+
+    state.categories.push(newCat);
+    renderProductCategoryDropdown(newCat.id);
+    toggleQuickAddCategoryBox(false);
+    if (!document.getElementById('page-produk')?.classList.contains('hidden')) {
+      renderProducts();
+    }
+    showToast(`Kategori "${newCat.nama_kategori}" ditambahkan`);
+  };
+
+  window.openBarcodeScannerForProductInput = function() {
+    openCameraScannerModal('barcode', 'product_input');
+  };
+
+  let prodVariantGroups = [];
+
+  function renderProductVariantGroups() {
+    const container = document.getElementById('prod-variant-groups-container');
+    if (!container) return;
+    container.innerHTML = prodVariantGroups.map((grp, gIdx) => `
+      <div class="bg-slate-50 border border-gray-200/90 rounded-2xl p-3 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex-1 min-w-0">
+            <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Nama Varian #${gIdx + 1} (Kosongkan jika tanpa varian)</label>
+            <input type="text" value="${grp.aroma || ''}" oninput="updateProdVariantGroupAroma(${gIdx}, this.value)" placeholder="Contoh: Vanilla / Sakura" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#1D63DC]" />
+          </div>
+          <div class="flex items-center gap-1 pt-4 shrink-0">
+            <button type="button" onclick="duplicateProductVariantGroup(${gIdx})" title="Duplikat ke Varian Baru" class="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#0F52BA] text-[10px] font-extrabold flex items-center gap-1 transition">
+              <i data-lucide="copy" class="w-3 h-3"></i><span>Duplikat</span>
+            </button>
+            ${prodVariantGroups.length > 1 ? `
+              <button type="button" onclick="removeProductVariantGroup(${gIdx})" title="Hapus Varian" class="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          ${grp.sizes.map((sz, sIdx) => `
+            <div class="bg-white border border-gray-200/80 rounded-xl p-2.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-extrabold text-[#1D63DC]">Ukuran / Kemasan #${sIdx + 1}</span>
+                ${grp.sizes.length > 1 ? `
+                  <button type="button" onclick="removeProductVariantSize(${gIdx}, ${sIdx})" class="text-[10px] font-bold text-rose-600 hover:underline">Hapus</button>
+                ` : ''}
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Ukuran / Kemasan</label>
+                  <input type="text" value="${sz.ukuran || ''}" oninput="updateProdVariantSizeField(${gIdx}, ${sIdx}, 'ukuran', this.value)" required placeholder="250 ml / Standar" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Stok Tersedia</label>
+                  <input type="number" min="0" value="${sz.stok ?? 0}" oninput="updateProdVariantSizeField(${gIdx}, ${sIdx}, 'stok', this.value)" required class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5">
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Modal (Rp)</label>
+                  <input type="number" min="0" value="${sz.hpp ?? 0}" oninput="updateProdVariantSizeField(${gIdx}, ${sIdx}, 'hpp', this.value)" required class="w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Harga Umum</label>
+                  <input type="number" min="0" value="${sz.harga_jual ?? 0}" oninput="updateProdVariantSizeField(${gIdx}, ${sIdx}, 'harga_jual', this.value)" required class="w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-[#0F52BA] focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-gray-500 mb-0.5">Harga Reseller</label>
+                  <input type="number" min="0" value="${sz.harga_reseller ?? 0}" oninput="updateProdVariantSizeField(${gIdx}, ${sIdx}, 'harga_reseller', this.value)" required class="w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-gray-200 text-xs font-bold text-emerald-700 focus:bg-white focus:outline-none focus:border-[#1D63DC]" />
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+
+        <button type="button" onclick="addProductVariantSize(${gIdx})" class="w-full py-1.5 rounded-xl border border-dashed border-blue-300 text-[#1D63DC] hover:bg-blue-50/60 text-[11px] font-bold transition">
+          + Tambah Ukuran Kemasan di Varian Ini
+        </button>
+      </div>
+    `).join('');
+    refreshIcons();
+  }
+
+  window.addProductVariantGroup = function() {
+    prodVariantGroups.push({
+      aroma: '',
+      sizes: [{ id: null, ukuran: '250 ml', stok: 20, hpp: 8000, harga_jual: 14000, harga_reseller: 12000 }]
+    });
+    renderProductVariantGroups();
+  };
+
+  window.duplicateProductVariantGroup = function(gIdx) {
+    const src = prodVariantGroups[gIdx];
+    if (!src) return;
+    prodVariantGroups.splice(gIdx + 1, 0, {
+      aroma: src.aroma ? `${src.aroma} (Baru)` : '',
+      sizes: src.sizes.map(s => ({ ...s, id: null }))
+    });
+    renderProductVariantGroups();
+    showToast('Varian & ukuran berhasil diduplikat');
+  };
+
+  window.removeProductVariantGroup = function(gIdx) {
+    if (prodVariantGroups.length <= 1) return;
+    prodVariantGroups.splice(gIdx, 1);
+    renderProductVariantGroups();
+  };
+
+  window.addProductVariantSize = function(gIdx) {
+    const grp = prodVariantGroups[gIdx];
+    if (!grp) return;
+    grp.sizes.push({ id: null, ukuran: '500 ml', stok: 15, hpp: 15000, harga_jual: 25000, harga_reseller: 21000 });
+    renderProductVariantGroups();
+  };
+
+  window.removeProductVariantSize = function(gIdx, sIdx) {
+    const grp = prodVariantGroups[gIdx];
+    if (!grp || grp.sizes.length <= 1) return;
+    grp.sizes.splice(sIdx, 1);
+    renderProductVariantGroups();
+  };
+
+  window.updateProdVariantGroupAroma = function(gIdx, val) {
+    if (prodVariantGroups[gIdx]) prodVariantGroups[gIdx].aroma = val;
+  };
+
+  window.updateProdVariantSizeField = function(gIdx, sIdx, field, val) {
+    const sz = prodVariantGroups[gIdx]?.sizes?.[sIdx];
+    if (!sz) return;
+    sz[field] = field === 'ukuran' ? val : Number(val || 0);
+  };
+
+  window.openProductModal = function(prodId = null) {
+    const p = prodId ? state.products.find(x => x.id === prodId) : null;
+    document.getElementById('product-modal-title').textContent = p ? 'Edit Produk' : 'Tambah Produk Baru';
+    document.getElementById('prod-id').value = p ? p.id : '';
+
+    const nextSkuNum = String(state.products.length + 1).padStart(2, '0');
+    document.getElementById('prod-barcode').value = p ? (p.barcode || '') : `PRD-${nextSkuNum}`;
+
+    renderProductCategoryDropdown(p ? p.kategori_id : (state.categories[0]?.id || ''));
+    toggleQuickAddCategoryBox(false);
+
+    document.getElementById('prod-nama').value = p ? p.nama_produk : '';
+    document.getElementById('prod-satuan').value = p ? (p.satuan || 'Botol') : 'Botol';
+
+    if (p) {
+      if (p.has_varian && p.varian && p.varian.length > 0) {
+        const groupMap = new Map();
+        p.varian.forEach(v => {
+          const parts = String(v.nama_varian || '').split('•').map(s => s.trim());
+          const aromaKey = parts.length > 1 ? parts[0] : '';
+          const sizeName = parts.length > 1 ? parts.slice(1).join(' • ') : (parts[0] || 'Standar');
+          if (!groupMap.has(aromaKey)) groupMap.set(aromaKey, []);
+          groupMap.get(aromaKey).push({
+            id: v.id,
+            ukuran: sizeName,
+            stok: Number(v.stok || 0),
+            hpp: Number(v.hpp || 0),
+            harga_jual: Number(v.harga_jual || 0),
+            harga_reseller: Number(v.harga_reseller || v.harga_jual || 0)
+          });
+        });
+        if (groupMap.size === 1 && groupMap.has('') && Array.isArray(p.aroma_list) && p.aroma_list.length > 0) {
+          const baseSizes = groupMap.get('');
+          prodVariantGroups = p.aroma_list.map(a => ({
+            aroma: a,
+            sizes: baseSizes.map(s => ({ ...s }))
+          }));
+        } else {
+          prodVariantGroups = Array.from(groupMap.entries()).map(([aroma, sizes]) => ({ aroma, sizes }));
+        }
+      } else {
+        prodVariantGroups = [{
+          aroma: (p.aroma_list && p.aroma_list[0]) || '',
+          sizes: [{
+            id: null,
+            ukuran: 'Standar',
+            stok: Number(p.stok || 0),
+            hpp: Number(p.hpp || 0),
+            harga_jual: Number(p.harga_jual || 0),
+            harga_reseller: Number(p.harga_reseller || p.harga_jual || 0)
+          }]
+        }];
+      }
+    } else {
+      prodVariantGroups = [{
+        aroma: 'Sakura',
+        sizes: [
+          { id: null, ukuran: '250 ml', stok: 20, hpp: 8000, harga_jual: 14000, harga_reseller: 11500 },
+          { id: null, ukuran: '500 ml', stok: 15, hpp: 15000, harga_jual: 25000, harga_reseller: 21000 }
+        ]
+      }];
+    }
+    renderProductVariantGroups();
+
+    const imgUrl = p ? (p.gambar_url || '') : '';
+    document.getElementById('prod-gambar').value = imgUrl;
+    const fileInp = document.getElementById('prod-foto-file');
+    if (fileInp) fileInp.value = '';
+    updateProductPhotoPreview(imgUrl);
+
+    openModal('modal-product');
+  };
+
+  function updateProductPhotoPreview(dataUrl) {
+    const box = document.getElementById('prod-foto-preview');
+    if (!box) return;
+    if (dataUrl) {
+      box.innerHTML = `<img src="${dataUrl}" alt="Foto Produk" class="w-full h-full object-cover" />`;
+    } else {
+      box.innerHTML = `Foto`;
+    }
+  }
+
+  window.handleProductPhotoUpload = function(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(ev) {
+      const img = new Image();
+      img.onload = function() {
+        const maxSide = 480;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxSide || h > maxSide) {
+          if (w > h) {
+            h = Math.round((h * maxSide) / w);
+            w = maxSide;
+          } else {
+            w = Math.round((w * maxSide) / h);
+            h = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.78);
+        document.getElementById('prod-gambar').value = compressedDataUrl;
+        updateProductPhotoPreview(compressedDataUrl);
+        showToast('Foto produk siap disimpan');
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  window.saveProduct = async function(e) {
+    e.preventDefault();
+    const id = document.getElementById('prod-id').value;
+    const existingProd = id ? state.products.find(x => x.id === id) : null;
+
+    const aromaList = [...new Set(prodVariantGroups.map(g => (g.aroma || '').trim()).filter(Boolean))];
+    const flatVariants = [];
+    prodVariantGroups.forEach((grp, gIdx) => {
+      const aromaPrefix = (grp.aroma || '').trim();
+      (grp.sizes || []).forEach((sz, sIdx) => {
+        const sizeLabel = (sz.ukuran || '').trim() || `Ukuran ${sIdx + 1}`;
+        const nama_varian = aromaPrefix ? `${aromaPrefix} • ${sizeLabel}` : sizeLabel;
+        flatVariants.push({
+          id: sz.id || ('var-' + Date.now() + '-' + gIdx + '-' + sIdx),
+          nama_varian,
+          hpp: Number(sz.hpp || 0),
+          harga_jual: Number(sz.harga_jual || 0),
+          harga_reseller: Number(sz.harga_reseller || sz.harga_jual || 0),
+          stok: Math.max(0, Number(sz.stok || 0))
+        });
+      });
+    });
+
+    const isMultiVarian = flatVariants.length > 1
+      || aromaList.length > 0
+      || (flatVariants.length === 1 && flatVariants[0].nama_varian.toLowerCase() !== 'standar');
+    const firstRow = flatVariants[0] || { hpp: 0, harga_jual: 0, harga_reseller: 0, stok: 0 };
+    const totalStokSum = flatVariants.reduce((sum, v) => sum + Number(v.stok || 0), 0);
+
+    const payload = {
+      nama_produk: document.getElementById('prod-nama').value.trim(),
+      barcode: document.getElementById('prod-barcode').value.trim(),
+      kategori_id: document.getElementById('prod-kategori').value,
+      gambar_url: document.getElementById('prod-gambar').value.trim(),
+      satuan: document.getElementById('prod-satuan').value.trim() || 'Botol',
+      hpp: firstRow.hpp,
+      harga_jual: firstRow.harga_jual,
+      harga_reseller: firstRow.harga_reseller,
+      stok: totalStokSum,
+      min_stok: existingProd ? (existingProd.min_stok || 5) : 5,
+      aroma_list: aromaList,
+      has_varian: isMultiVarian,
+      varian: isMultiVarian ? flatVariants : []
+    };
+
+    if (IS_PREVIEW) {
+      if (id) {
+        const idx = state.products.findIndex(x => x.id === id);
+        if (idx >= 0) state.products[idx] = { ...state.products[idx], ...payload };
+      } else {
+        state.products.unshift({ id: 'prod-' + Date.now(), ...payload });
+      }
+      closeModal('modal-product');
+      renderProducts();
+      if (!document.getElementById('modal-pos').classList.contains('hidden')) renderPosCatalog();
+      if (!document.getElementById('page-opname').classList.contains('hidden')) renderOpname();
+      renderDashboard();
+      return showToast('Produk berhasil disimpan & tersinkron!');
+    }
+
+    const dbPayload = {
+      nama_produk: payload.nama_produk,
+      barcode: payload.barcode,
+      kategori_id: payload.kategori_id || null,
+      gambar_url: payload.gambar_url,
+      satuan: payload.satuan,
+      hpp: payload.hpp,
+      harga_jual: payload.harga_jual,
+      harga_reseller: payload.harga_reseller,
+      stok: payload.stok,
+      min_stok: payload.min_stok,
+      has_varian: payload.has_varian,
+      grosir_tiers: { aroma_list: payload.aroma_list }
+    };
+
+    let savedProdId = id;
+    if (id) {
+      await supabase.from('produk').update(dbPayload).eq('id', id);
+      await supabase.from('produk_varian').delete().eq('produk_id', id);
+    } else {
+      const { data } = await supabase.from('produk').insert(dbPayload).select().single();
+      savedProdId = data?.id;
+    }
+
+    if (savedProdId && payload.has_varian && payload.varian.length > 0) {
+      await supabase.from('produk_varian').insert(
+        payload.varian.map(v => ({
+          produk_id: savedProdId,
+          nama_varian: v.nama_varian,
+          hpp: v.hpp,
+          harga_jual: v.harga_jual,
+          harga_reseller: v.harga_reseller,
+          stok: v.stok
+        }))
+      );
+    }
+
+    await loadSupabaseData();
+    closeModal('modal-product');
+    renderProducts();
+    if (!document.getElementById('modal-pos').classList.contains('hidden')) renderPosCatalog();
+    if (!document.getElementById('page-opname').classList.contains('hidden')) renderOpname();
+    renderDashboard();
+    showToast('Produk tersimpan ke database');
+  };
+
+  // KASIR POS & KULAKAN
+  window.openPosModal = function(mode = 'jual') {
+    state.posMode = mode;
+    state.posSearchFocused = false;
+    const inp = document.getElementById('pos-search-input');
+    if (inp) inp.value = '';
+    const kulakanDateInp = document.getElementById('kulakan-date-input');
+    if (kulakanDateInp && !kulakanDateInp.value) kulakanDateInp.value = todayISO;
+    switchPosMode(mode);
+    openModal('modal-pos');
+  };
+
+  window.switchPosMode = function(mode) {
+    state.posMode = mode;
+    const isJual = mode === 'jual';
+    document.getElementById('pos-modal-title').textContent = isJual ? 'Kasir Penjualan' : 'Kulakan / Stok Masuk';
+    document.getElementById('btn-pos-jual').className = isJual
+      ? 'px-3.5 py-1.5 rounded-full text-xs font-bold royal-gradient text-white'
+      : 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-white border border-gray-200 text-gray-700';
+    document.getElementById('btn-pos-kulakan').className = !isJual
+      ? 'px-3.5 py-1.5 rounded-full text-xs font-bold royal-gradient text-white'
+      : 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-white border border-gray-200 text-gray-700';
+
+    document.getElementById('pos-price-tier-switcher').classList.toggle('hidden', !isJual);
+    document.getElementById('pos-jual-cart-wrapper').classList.toggle('hidden', !isJual);
+    document.getElementById('pos-kulakan-cart-wrapper').classList.toggle('hidden', isJual);
+
+    const drawer = document.getElementById('pos-cart-drawer');
+    if (drawer) {
+      drawer.classList.add('flex-1');
+    }
+
+    if (!isJual) {
+      const dateInp = document.getElementById('kulakan-date-input');
+      if (dateInp && !dateInp.value) dateInp.value = todayISO;
+      renderKulakanHistory();
+    }
+
+    renderPosCatalog();
+    renderPosCart();
+    refreshIcons();
+  };
+
+  window.setPosPriceTier = function(tier) {
+    state.posPriceTier = tier;
+    const isUmum = tier === 'umum';
+    document.getElementById('btn-pos-tier-umum').className = isUmum
+      ? 'px-3 py-1 rounded-full text-[11px] font-bold bg-[#1D63DC] text-white whitespace-nowrap transition'
+      : 'px-3 py-1 rounded-full text-[11px] font-bold text-gray-600 whitespace-nowrap transition';
+    document.getElementById('btn-pos-tier-reseller').className = !isUmum
+      ? 'px-3 py-1 rounded-full text-[11px] font-bold bg-[#1D63DC] text-white whitespace-nowrap transition'
+      : 'px-3 py-1 rounded-full text-[11px] font-bold text-gray-600 whitespace-nowrap transition';
+    renderPosCatalog();
+  };
+
+  window.setPosSearchFocus = function(focused) {
+    state.posSearchFocused = focused;
+    const isMobile = window.innerWidth < 768;
+    const drawer = document.getElementById('pos-cart-drawer');
+    const itemsEl = document.getElementById('pos-cart-items');
+    const footerEl = document.getElementById('pos-cart-footer');
+    const hintEl = document.getElementById('pos-cart-collapsed-hint');
+    if (isMobile && focused && state.posMode === 'jual') {
+      drawer.classList.remove('flex-1');
+      itemsEl.classList.add('hidden');
+      footerEl.classList.add('hidden');
+      hintEl.classList.remove('hidden');
+    }
+  };
+
   window.expandPosCartDrawer = function() {
     state.posSearchFocused = false;
     const drawer = document.getElementById('pos-cart-drawer');
